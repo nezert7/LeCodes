@@ -14,7 +14,6 @@ export const PLAYER = {
 export const COLORS = {
     bg: '#100d14',
     panel: '#18141eee',
-    panelBorder: '#3c3249',
     accent: '#e2a754',
     accentPressed: '#c2883a',
     text: '#f5efe6',

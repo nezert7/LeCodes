@@ -16,6 +16,7 @@ export const evt = (...parts: Array<string | number>) => {
 
 export class Player extends Aspect<'player', Node2D, PlayerEvents> {
     static after = [Controls]
+    scene!: Scene2D
 
     bounds: RectBounds = { minX: -40, maxX: 40, minY: -20, maxY: 10 }
     age: HeroAge = 'young'
@@ -90,6 +91,7 @@ export class Player extends Aspect<'player', Node2D, PlayerEvents> {
 }
 
 export class PlayerView extends Aspect<'playerView', Node2D> {
+    scene!: Scene2D
     private swayTime = 0
 
     update(dt: number): void {

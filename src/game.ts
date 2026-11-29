@@ -16,10 +16,10 @@ export class GameMode extends System<'game', Scene2D> {
 
     private currentCar: CarId = 'coupe'
     private carRoot: Node2D | null = null
+    private conductorSprite: (Sprite & { anim: SpriteAnimation }) | null = null
     private markerSprite!: Sprite
     private nearest: HotspotDef | null = null
 
-    // Сюжетные флаги
     private hasTicket = false
     private mirrorWipes = 0
     private mirrorChecked = false
@@ -42,7 +42,6 @@ export class GameMode extends System<'game', Scene2D> {
         this.scene.add(built)
         this.player = built.player
 
-        // Маленький золотой пиксель-маркер над ближайшим активным объектом
         this.markerSprite = new Sprite({
             size: [6, 6],
             color: '#ffd166',
@@ -105,6 +104,7 @@ export class GameMode extends System<'game', Scene2D> {
             this.scene.remove(this.carRoot)
             this.carRoot.destroy()
         }
+        this.conductorSprite = null
 
         this.currentCar = carId
         const car: CarDef = CARS[carId]
@@ -113,7 +113,6 @@ export class GameMode extends System<'game', Scene2D> {
 
         const root = new Node2D()
 
-        // Корпус вагона: верхняя стена, пол, нижняя рамка
         const backWall = new Sprite({
             size: [car.width, 26],
             color: '#3a2621',
@@ -140,7 +139,6 @@ export class GameMode extends System<'game', Scene2D> {
 
         root.add(backWall, floor, trimBottom)
 
-        // Мебель и детали интерьера
         for (const p of car.props) {
             const sp = new Sprite({
                 size: [p.w, p.h],
@@ -152,14 +150,14 @@ export class GameMode extends System<'game', Scene2D> {
             root.add(sp)
         }
 
-        // NPC в вагоне (Проводница и т.д.)
         for (const npc of car.npcs) {
             if (npc.kind === 'conductor') {
                 const sp = conductorSheet.make('conductor', {
                     clip: 'idle',
-                    direction: npc.direction,
-                    position: [npc.x, npc.y],
+                    direction: this.diningUnlocked ? 'S' : npc.direction,
+                    position: [npc.x, this.diningUnlocked ? 6 : npc.y],
                 })
+                this.conductorSprite = sp
                 root.add(sp)
             }
         }
@@ -217,7 +215,6 @@ export class GameMode extends System<'game', Scene2D> {
         const id = this.nearest.id
         evt('interact', id)
 
-        // --- СЦЕНА 1A: КУПЕ ---
         if (id === 'ticket') {
             if (!this.hasTicket) {
                 this.hasTicket = true
@@ -270,7 +267,6 @@ export class GameMode extends System<'game', Scene2D> {
             return
         }
 
-        // --- СЦЕНА 1B: КОРИДОР ---
         if (id === 'closed_coupe') {
             this.openDialog({
                 speaker: 'Купе',
@@ -300,7 +296,6 @@ export class GameMode extends System<'game', Scene2D> {
             return
         }
 
-        // --- СЦЕНА 2: ВАГОН-РЕСТОРАН ---
         if (id === 'dining_glass') {
             this.openDialog({
                 speaker: 'Стакан',
@@ -324,7 +319,7 @@ export class GameMode extends System<'game', Scene2D> {
             }
             this.openDialog({
                 speaker: 'Дверь в плацкарт',
-                text: 'Дальше — Сцена 3 (Плацкарт: юность, первая любовь и друзья). Архитектура готова — осталось добавить ее в worldData.ts!',
+                text: 'Дальше — Сцена 3 (Плацкарт: юность, первая любовь и друзья).',
             })
         }
     }
@@ -392,6 +387,10 @@ export class GameMode extends System<'game', Scene2D> {
                     onPick: () => {
                         evt('conductor_choice', 'yes')
                         this.diningUnlocked = true
+                        if (this.conductorSprite) {
+                            this.conductorSprite.position = [48, 6]
+                            this.conductorSprite.anim.play('idle', 'S')
+                        }
                         this.addTicketNote('Проводница пропустила в вагон-ресторан.')
                         this.openDialog({
                             speaker: 'Проводница',

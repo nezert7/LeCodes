@@ -1,0 +1,9 @@
+{
+  "name": "scene1_intro",
+  "steps": [
+    { "expect": { "screen": "intro", "text": "…где…?" } },
+    { "tap": "wake-up", "expect": { "log": "[evt] scene_started coupe" } },
+    { "tap": "dialog-next" },
+    { "frames": 10, "expect": { "node": "interact" } }
+  ]
+}
