@@ -2,7 +2,7 @@ import { UI } from './config'
 import type { SidePadButtons } from './controls'
 
 const SAFE_X = 64   // безопасный горизонтальный отступ от Dynamic Island / чёлки
-const MODAL_X = 72  // отступ для диалогов и экранов 1-го лица
+const MODAL_X = 72  // безопасный отступ для диалогов и экранов 1-го лица
 
 export type ChoiceItem = {
     id: string
@@ -234,7 +234,14 @@ export class Hud extends System<'hud', Scene2D> {
     }
 
     // --- СЦЕНА 1: МЯТЫЙ БИЛЕТ ---
-    showTicketUnfold(leftOpen: boolean, rightOpen: boolean, onUnfoldLeft: () => void, onUnfoldRight: () => void, onDone: () => void, onBack: () => void): void {
+    showTicketUnfold(
+        leftOpen: boolean,
+        rightOpen: boolean,
+        onUnfoldLeft: () => void,
+        onUnfoldRight: () => void,
+        onDone: () => void,
+        onBack: () => void,
+    ): void {
         const unfolded = leftOpen && rightOpen
 
         const ticketVisual = unfolded
