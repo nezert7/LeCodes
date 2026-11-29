@@ -75,10 +75,12 @@ export class Hud extends System<'hud', Scene2D> {
         const topRight = UIWidget(bagBtn).style({ top: 'safe-top', right: 16 })
 
         const makeArrow = (glyph: string, name: string) =>
-            UIButton(UIText(glyph).style({ color: UI.text, fontSize: 20 }))
+            UIButton(UIText(glyph).style({ color: UI.text, fontSize: 22 }))
                 .style({
                     width: 52,
                     height: 48,
+                    paddingHorizontal: 0,
+                    paddingVertical: 0,
                     backgroundColor: UI.pad,
                     borderRadius: 12,
                     alignItems: 'center',
@@ -87,8 +89,8 @@ export class Hud extends System<'hud', Scene2D> {
                 })
                 .named(name)
 
-        const left = makeArrow('◄', 'pad-left')
-        const right = makeArrow('►', 'pad-right')
+        const left = makeArrow('←', 'pad-left')
+        const right = makeArrow('→', 'pad-right')
         this.padButtons = { left, right }
 
         const moveWidget = UIWidget(
@@ -96,7 +98,7 @@ export class Hud extends System<'hud', Scene2D> {
         ).style({ bottom: 26, left: 16 })
 
         const actionBtn = UIButton(
-            UIText(() => (this.nearbyLabel.value ? `? ${this.nearbyLabel.value}` : 'Иди по вагону (тап по полу)')).style({
+            UIText(() => (this.nearbyLabel.value ? this.nearbyLabel.value : 'Иди по вагону (тап по полу)')).style({
                 color: '#17120c',
                 fontSize: 14,
             }),
