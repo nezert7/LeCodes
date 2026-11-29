@@ -232,31 +232,27 @@ export const SCENES: Record<CarId, CarSceneDef> = {
     },
 
     // 6. СЦЕНА 6: КАБИНА МАШИНИСТА (чистое белое сияние)
-    cab: {
-        id: 'cab',
-        centerX: 6 * TRAIN.stepX,
-        mood: 'white',
-        bgTopColor: '#c3d7e8',
-        bgBottomColor: '#b4c9db',
-        chapter: 'СЦЕНА 6 · ФИНАЛ',
-        title: 'Кабина машиниста',
-        subtitle: 'За лобовым стеклом — сплошное мягкое сияние',
-        walkMinX: -60,
-        walkMaxX: 46,
-        spawnX: -48,
-        tintColor: '#ffffff',
-        tintOpacity: 0.3,
-        extraProps: [
-            { id: 'cab_console', x: 52, y: -20, w: 26, h: 16, color: '#3b4c59', z: 1.5 },
-            { id: 'cab_brake', x: 46, y: -4, w: 4, h: 12, color: '#d94848', z: 2 },
-        ],
-        hotspots: [
-            { id: 'young_self', label: 'Машинист у пульта', x: 24, focusY: -2, radius: 26 },
-            { id: 'brake_lever', label: 'Главный рычаг тормоза', x: 44, focusY: -2, radius: 22 },
-        ],
-        npcs: [
-            { id: 'young_hero', kind: 'young_hero', x: 32, direction: 'W' },
-        ],
-        isCab: true,
-    },
+    // 6. СЦЕНА 6: КАБИНА МАШИНИСТА (паровоз и белое сияние)
+  cab: {
+    id: 'cab',
+    centerX: 6 * TRAIN.stepX,
+    mood: 'white',
+    bgTopColor: '#c3d7e8',
+    bgBottomColor: '#b4c9db',
+    chapter: 'СЦЕНА 6 · ФИНАЛ',
+    title: 'Кабина машиниста',
+    subtitle: 'За лобовым стеклом — сплошное мягкое сияние',
+    walkMinX: -72,
+    walkMaxX: -28,
+    spawnX: -62,
+    extraProps: [],
+    hotspots: [
+      { id: 'young_self', label: 'Машинист у пульта', x: -48, focusY: -2, radius: 22 },
+      { id: 'brake_lever', label: 'Главный рычаг тормоза', x: -22, focusY: -2, radius: 18 },
+    ],
+    npcs: [
+      { id: 'young_hero', kind: 'young_hero', x: -40, direction: 'W' },
+    ],
+    isCab: true,
+  },
 }
