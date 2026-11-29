@@ -11,6 +11,11 @@ export type CarArtTextures = {
   newspaper: Texture2D
   ticket: Texture2D
   dining: Texture2D
+  tail: Texture2D
+  corridor: Texture2D
+  platzkart: Texture2D
+  factory: Texture2D
+  vestibule: Texture2D
   cab: Texture2D
   cabDim: Texture2D
 }
@@ -23,9 +28,7 @@ export const wheelsSheet = defineSpriteSheet({
     wheels: {
       rect: [0, 0, 704, 83],
       slice: [4, 1],
-      clips: {
-        roll: [0, 1, 2, 3],
-      },
+      clips: { roll: [0, 1, 2, 3] },
     },
   },
 })
@@ -38,9 +41,7 @@ export const cabFireSheet = defineSpriteSheet({
     fire: {
       rect: [0, 0, 704, 83],
       slice: [4, 1],
-      clips: {
-        burn: [0, 1, 2, 3],
-      },
+      clips: { burn: [0, 1, 2, 3] },
     },
   },
 })
@@ -53,9 +54,7 @@ export const cabWheelsSheet = defineSpriteSheet({
     wheels: {
       rect: [0, 0, 704, 83],
       slice: [4, 1],
-      clips: {
-        roll: [0, 1, 2, 3],
-      },
+      clips: { roll: [0, 1, 2, 3] },
     },
   },
 })
@@ -68,9 +67,7 @@ export const cabSmokeSheet = defineSpriteSheet({
     smoke: {
       rect: [0, 0, 704, 48],
       slice: [4, 1],
-      clips: {
-        puff: [0, 1, 2, 3],
-      },
+      clips: { puff: [0, 1, 2, 3] },
     },
   },
 })
@@ -83,10 +80,20 @@ export const mirrorFogSheet = defineSpriteSheet({
     fog: {
       rect: [0, 0, 704, 83],
       slice: [4, 1],
-      clips: {
-        shimmer: [0, 1, 2, 3],
-        clear: [3],
-      },
+      clips: { shimmer: [0, 1, 2, 3], clear: [3] },
+    },
+  },
+})
+
+export const exclSheet = defineSpriteSheet({
+  image: asset('../assets/art/train_wide/layers/ui_excl_2frames.png'),
+  anchor: [0.5, 0.5],
+  fps: 3,
+  sprites: {
+    excl: {
+      rect: [0, 0, 24, 16],
+      slice: [2, 1],
+      clips: { pulse: [0, 1] },
     },
   },
 })
@@ -144,13 +151,32 @@ export const ART = {
 }
 
 export async function preloadArt(): Promise<void> {
-  const [shell, furniture, tea, newspaper, ticket, dining, cab, cabDim] = await Promise.all([
+  const [
+    shell,
+    furniture,
+    tea,
+    newspaper,
+    ticket,
+    dining,
+    tail,
+    corridor,
+    platzkart,
+    factory,
+    vestibule,
+    cab,
+    cabDim,
+  ] = await Promise.all([
     Texture2D.load(asset('../assets/art/train_wide/layers/0_car_shell.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/1_furniture.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/2_item_tea.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/3_item_newspaper.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/4_item_ticket.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/dining_car.png')),
+    Texture2D.load(asset('../assets/art/train_wide/layers/tail_car.png')),
+    Texture2D.load(asset('../assets/art/train_wide/layers/corridor_car.png')),
+    Texture2D.load(asset('../assets/art/train_wide/layers/platzkart_car.png')),
+    Texture2D.load(asset('../assets/art/train_wide/layers/factory_car.png')),
+    Texture2D.load(asset('../assets/art/train_wide/layers/vestibule_car.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/cab_loco.png')),
     Texture2D.load(asset('../assets/art/train_wide/layers/cab_loco_dim.png')),
     wheelsSheet.load(),
@@ -158,9 +184,24 @@ export async function preloadArt(): Promise<void> {
     cabFireSheet.load(),
     cabWheelsSheet.load(),
     cabSmokeSheet.load(),
+    exclSheet.load(),
   ])
 
-  ART.car = { shell, furniture, tea, newspaper, ticket, dining, cab, cabDim }
+  ART.car = {
+    shell,
+    furniture,
+    tea,
+    newspaper,
+    ticket,
+    dining,
+    tail,
+    corridor,
+    platzkart,
+    factory,
+    vestibule,
+    cab,
+    cabDim,
+  }
 
   const moodKeys: MoodId[] = ['sunset', 'dusk', 'night', 'white']
   await Promise.all(

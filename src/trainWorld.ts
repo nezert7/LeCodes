@@ -3,6 +3,7 @@ import {
   cabFireSheet,
   cabSmokeSheet,
   cabWheelsSheet,
+  exclSheet,
   mirrorFogSheet,
   wheelsSheet,
   type MoodId,
@@ -24,19 +25,9 @@ type SteamPuff = {
   phase: number
 }
 
-const PARALLAX_SPEEDS = [
-  0,    // 0_sky
-  5,    // 1_clouds
-  10,   // 2_mountains_far
-  20,   // 3_mountains_mid
-  26,   // 4_fog_back
-  36,   // 5_mountains_near
-  44,   // 6_fog_front
-  72,   // 7_forest
-  125,  // 8_viaduct
-]
-
+const PARALLAX_SPEEDS = [0, 5, 10, 20, 26, 36, 44, 72, 125]
 const BG_TILE_W = 640
+const MAX_MARKERS = 6
 
 export class TrainWorld extends System<'trainWorld', Scene2D> {
   static after = [PlayerView]
@@ -51,7 +42,10 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
   private moodGroups = {} as Record<MoodId, Node2D>
   private moodLayers = {} as Record<MoodId, ParallaxLayer[]>
   private activeMood: MoodId = 'night'
+  private prevMood: MoodId | null = null
+  private moodBlend = 1
 
+  private activeCarId: CarId = 'coupe'
   private dimOverlays = {} as Record<CarId, Sprite>
   private wheelAnims: Array<Sprite & { anim: SpriteAnimation }> = []
   private ticketSprite: Sprite | null = null
@@ -59,7 +53,9 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
   private conductors: Partial<Record<CarId, { sprite: Sprite & { anim: SpriteAnimation }; homeX: number }>> = {}
   private blinkSprites: Sprite[] = []
   private steamPuffs: SteamPuff[] = []
-  private beacon: Sprite | null = null
+
+  private markerPool: Array<Sprite & { anim: SpriteAnimation }> = []
+  private markerBaseY: number[] = []
   private elapsed = 0
 
   buildTrain(): void {
@@ -142,19 +138,18 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
       addRect(trainRoot, gap + 4, 2, cx, carY - 33, '#141720', 2, -1.4)
     }
 
-    // Два хвостовых вагона слева от Купе
+    // Два хвостовых вагона слева от Купе (своя графика tail_car.png + красный фонарь)
     for (const idx of [-1, -2]) {
       const cx = idx * TRAIN.stepX
       addCoupler(cx + carW / 2 + gap / 2)
-      addTex(trainRoot, ART.car.shell, cx, carY, 2, 0)
-      addTex(trainRoot, ART.car.furniture, cx, carY, 2, 0.5)
+      addTex(trainRoot, ART.car.tail, cx, carY, 2, 0)
       const w = wheelsSheet.make('wheels', { position: [cx, carY], clip: 'roll', renderPriority: 2, z: 1 })
       trainRoot.add(w)
       this.wheelAnims.push(w)
-      addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 2, 2, [0.5, 0.5], 0.42)
+      addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 2, 2, [0.5, 0.5], 0.32)
     }
 
-    // Все 7 сюжетных вагонов в единой сцепке вдоль оси X
+    // Все 7 сюжетных вагонов в единой сцепке
     CAR_ORDER.forEach((carId, index) => {
       const def = SCENES[carId]
       const cx = def.centerX
@@ -163,16 +158,33 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
         addCoupler(cx - carW / 2 - gap / 2)
       }
 
-      if (carId === 'dining') {
+      if (carId === 'coupe') {
+        addTex(trainRoot, ART.car.shell, cx, carY, 3, 0)
+        addTex(trainRoot, ART.car.furniture, cx, carY, 3, 1)
+        addTex(trainRoot, ART.car.tea, cx, carY, 3, 2)
+        addTex(trainRoot, ART.car.newspaper, cx, carY, 3, 2)
+        this.ticketSprite = addTex(trainRoot, ART.car.ticket, cx, carY, 3, 2)
+        const fog = mirrorFogSheet.make('fog', {
+          position: [cx, carY],
+          clip: 'shimmer',
+          renderPriority: 3,
+          z: 2.5,
+        })
+        trainRoot.add(fog)
+        this.mirrorSprite = fog
+      } else if (carId === 'corridor') {
+        addTex(trainRoot, ART.car.corridor, cx, carY, 3, 0)
+      } else if (carId === 'dining') {
         addTex(trainRoot, ART.car.dining, cx, carY, 3, 0)
+      } else if (carId === 'platzkart') {
+        addTex(trainRoot, ART.car.platzkart, cx, carY, 3, 0)
+      } else if (carId === 'factory') {
+        addTex(trainRoot, ART.car.factory, cx, carY, 3, 0)
+      } else if (carId === 'vestibule') {
+        addTex(trainRoot, ART.car.vestibule, cx, carY, 3, 0)
       } else if (carId === 'cab') {
         addTex(trainRoot, ART.car.cab, cx, carY, 3, 0)
-        const fire = cabFireSheet.make('fire', {
-          position: [cx, carY],
-          clip: 'burn',
-          renderPriority: 3,
-          z: 1,
-        })
+        const fire = cabFireSheet.make('fire', { position: [cx, carY], clip: 'burn', renderPriority: 3, z: 1 })
         trainRoot.add(fire)
         const smoke = cabSmokeSheet.make('smoke', {
           position: [cx, carY + 59.5],
@@ -181,23 +193,6 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
           z: 2,
         })
         trainRoot.add(smoke)
-      } else {
-        addTex(trainRoot, ART.car.shell, cx, carY, 3, 0)
-        if (carId === 'coupe') {
-          addTex(trainRoot, ART.car.furniture, cx, carY, 3, 1)
-          addTex(trainRoot, ART.car.tea, cx, carY, 3, 2)
-          addTex(trainRoot, ART.car.newspaper, cx, carY, 3, 2)
-          this.ticketSprite = addTex(trainRoot, ART.car.ticket, cx, carY, 3, 2)
-
-          const fog = mirrorFogSheet.make('fog', {
-            position: [cx, carY],
-            clip: 'shimmer',
-            renderPriority: 3,
-            z: 2.5,
-          })
-          trainRoot.add(fog)
-          this.mirrorSprite = fog
-        }
       }
 
       const wheels = (carId === 'cab' ? cabWheelsSheet : wheelsSheet).make('wheels', {
@@ -209,25 +204,16 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
       trainRoot.add(wheels)
       this.wheelAnims.push(wheels)
 
-      if (def.tintColor && def.tintOpacity) {
-        addRect(trainRoot, carW - 14, 58, cx, carY + 5, def.tintColor, 3, 0.6, [0.5, 0.5], def.tintOpacity)
-      }
-
-      for (const p of def.extraProps) {
-        addRect(trainRoot, p.w, p.h, cx + p.x, p.y, p.color, 3, p.z ?? 1.5, [0.5, 1])
-      }
-
       if (def.redBlinkLampsX) {
         for (const lx of def.redBlinkLampsX) {
-          addRect(trainRoot, 6, 3, cx + lx, 22, '#ff4d4d', 3, 3)
-          const glow = addRect(trainRoot, 42, 30, cx + lx, 10, '#ff2626', 3, 2.5, [0.5, 0.5], 0.24)
+          const glow = addRect(trainRoot, 44, 32, cx + lx, 12, '#ff2626', 3, 2.5, [0.5, 0.5], 0.2)
           this.blinkSprites.push(glow)
         }
       }
 
       if (def.steamX) {
         def.steamX.forEach((sx, idx) => {
-          const puff = addRect(trainRoot, 12, 9, cx + sx, -12, '#dde4ed', 5, 2, [0.5, 0.5], 0.28)
+          const puff = addRect(trainRoot, 12, 9, cx + sx, -12, '#dde4ed', 5, 2, [0.5, 0.5], 0.25)
           this.steamPuffs.push({ sprite: puff, baseY: -12, phase: idx * 1.3 })
         })
       }
@@ -257,40 +243,90 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
       }
 
       const dim = def.isCab
-        ? addTex(trainRoot, ART.car.cabDim, cx, carY, 4, 7, 0.36)
-        : addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 4, 7, [0.5, 0.5], 0.36)
+        ? addTex(trainRoot, ART.car.cabDim, cx, carY, 4, 7, 0.38)
+        : addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 4, 7, [0.5, 0.5], 0.38)
+      dim.opacity = carId === 'coupe' ? 0 : 0.38
       dim.visible = carId !== 'coupe'
       this.dimOverlays[carId] = dim
     })
 
-    this.beacon = addRect(trainRoot, 4, 4, 0, 10, '#ffd166', 6, 5, [0.5, 0.5], 0.92)
-    this.beacon.rotation = 45
-    this.beacon.visible = false
+    // Пул пиксельных восклицательных знаков «!»
+    for (let i = 0; i < MAX_MARKERS; i++) {
+      const m = exclSheet.make('excl', {
+        clip: 'pulse',
+        position: [0, 12],
+        renderPriority: 6,
+        z: 5,
+      })
+      m.visible = false
+      trainRoot.add(m)
+      this.markerPool.push(m)
+      this.markerBaseY.push(12)
+    }
 
     this.scene.add(root)
-    this.setActiveCar('coupe')
+    this.setActiveCar('coupe', true)
   }
 
-  setActiveCar(carId: CarId): void {
+  setActiveCar(carId: CarId, instant = false): void {
     const def = SCENES[carId]
-    this.activeMood = def.mood
+    this.activeCarId = carId
     this.scene.background = def.bgTopColor
-
     if (this.topBar) this.topBar.color = def.bgTopColor
     if (this.bottomBar) this.bottomBar.color = def.bgBottomColor
 
-    const moodKeys: MoodId[] = ['night', 'sunset', 'dusk', 'white']
-    for (const m of moodKeys) {
-      if (this.moodGroups[m]) {
-        this.moodGroups[m].visible = m === this.activeMood
+    if (instant) {
+      this.activeMood = def.mood
+      this.prevMood = null
+      this.moodBlend = 1
+      for (const m of ['night', 'sunset', 'dusk', 'white'] as MoodId[]) {
+        if (!this.moodGroups[m]) continue
+        const on = m === def.mood
+        this.moodGroups[m].visible = on
+        this.setMoodOpacity(m, on ? 1 : 0)
       }
+      for (const id of CAR_ORDER) {
+        const d = this.dimOverlays[id]
+        if (!d) continue
+        d.opacity = id === carId ? 0 : 0.38
+        d.visible = id !== carId
+      }
+      return
     }
 
-    for (const id of CAR_ORDER) {
-      if (this.dimOverlays[id]) {
-        this.dimOverlays[id].visible = id !== carId
+    if (def.mood !== this.activeMood) {
+      this.prevMood = this.activeMood
+      this.activeMood = def.mood
+      this.moodBlend = 0
+      this.moodGroups[this.activeMood].visible = true
+      this.setMoodOpacity(this.activeMood, 0)
+    }
+  }
+
+  private setMoodOpacity(mood: MoodId, alpha: number): void {
+    const layers = this.moodLayers[mood]
+    if (!layers) return
+    for (const layer of layers) {
+      for (const node of layer.nodes) node.opacity = alpha
+    }
+  }
+
+  syncMarkers(points: Array<{ x: number; y?: number }>): void {
+    for (let i = 0; i < this.markerPool.length; i++) {
+      const m = this.markerPool[i]
+      if (i < points.length) {
+        const y = points[i].y ?? 12
+        this.markerBaseY[i] = y
+        m.x = points[i].x
+        m.visible = true
+      } else {
+        m.visible = false
       }
     }
+  }
+
+  clearMarkers(): void {
+    for (const m of this.markerPool) m.visible = false
   }
 
   setTicketVisible(visible: boolean): void {
@@ -313,6 +349,7 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
     this.speedFactor = 1
     this.setTicketVisible(true)
     this.setMirrorClear(false)
+    this.clearMarkers()
     for (const carId of ['corridor', 'vestibule'] as CarId[]) {
       const c = this.conductors[carId]
       if (c) {
@@ -320,17 +357,7 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
         c.sprite.anim.play('idle', 'W')
       }
     }
-    this.setActiveCar('coupe')
-  }
-
-  setBeacon(worldX: number | null, y = 10): void {
-    if (!this.beacon) return
-    if (worldX === null) {
-      this.beacon.visible = false
-      return
-    }
-    this.beacon.visible = true
-    this.beacon.position = [worldX, y]
+    this.setActiveCar('coupe', true)
   }
 
   update(dt: number): void {
@@ -341,9 +368,33 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
     if (this.topBar) this.topBar.x = camX
     if (this.bottomBar) this.bottomBar.x = camX
 
-    const activeLayers = this.moodLayers[this.activeMood]
-    if (activeLayers) {
-      for (const layer of activeLayers) {
+    // Плавный crossfade времени суток между вагонами
+    if (this.prevMood && this.moodBlend < 1) {
+      this.moodBlend = Math.min(1, this.moodBlend + dt * 2.0)
+      this.setMoodOpacity(this.activeMood, this.moodBlend)
+      this.setMoodOpacity(this.prevMood, 1 - this.moodBlend)
+      if (this.moodBlend >= 1) {
+        this.moodGroups[this.prevMood].visible = false
+        this.prevMood = null
+      }
+    }
+
+    // Плавное снятие/наложение затемнения вагонов при переходе
+    const dimT = Math.min(1, dt * 6)
+    for (const id of CAR_ORDER) {
+      const d = this.dimOverlays[id]
+      if (!d) continue
+      const target = id === this.activeCarId ? 0 : 0.38
+      d.opacity = d.opacity + (target - d.opacity) * dimT
+      d.visible = d.opacity > 0.01
+    }
+
+    // Прокрутка видимых слоёв параллакса (текущего и уходящего во время fade)
+    const moodsToScroll: MoodId[] = this.prevMood ? [this.prevMood, this.activeMood] : [this.activeMood]
+    for (const m of moodsToScroll) {
+      const layers = this.moodLayers[m]
+      if (!layers) continue
+      for (const layer of layers) {
         if (layer.speed === 0) {
           layer.nodes[0].x = camX - BG_TILE_W
           layer.nodes[1].x = camX
@@ -359,9 +410,7 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
       }
     }
 
-    for (const w of this.wheelAnims) {
-      w.anim.speed = sf
-    }
+    for (const w of this.wheelAnims) w.anim.speed = sf
 
     if (this.carContainer) {
       if (sf > 0.05) {
@@ -374,9 +423,7 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
     }
 
     const blinkOn = Math.sin(this.elapsed * 5.2) > -0.1
-    for (const b of this.blinkSprites) {
-      b.visible = blinkOn
-    }
+    for (const b of this.blinkSprites) b.visible = blinkOn
 
     for (const p of this.steamPuffs) {
       const cycle = (this.elapsed * 0.9 + p.phase) % 1
@@ -384,8 +431,11 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
       p.sprite.visible = cycle < 0.85
     }
 
-    if (this.beacon && this.beacon.visible) {
-      this.beacon.y += Math.sin(this.elapsed * 6) * 0.04
+    // Мягкое парение всех активных «!»
+    for (let i = 0; i < this.markerPool.length; i++) {
+      const m = this.markerPool[i]
+      if (!m.visible) continue
+      m.y = this.markerBaseY[i] + Math.sin(this.elapsed * 4.2 + i * 0.9) * 1.6
     }
   }
 }
