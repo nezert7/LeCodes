@@ -1,38 +1,40 @@
-import { COLORS } from './config'
+import { UI } from './config'
 import { Controls } from './controls'
 import { GameMode } from './game'
 import { Hud } from './hud'
 import { evt } from './player'
 import { preloadSprites } from './sprites'
+import { TrainWorld } from './trainWorld'
 
 export async function boot(): Promise<void> {
     await preloadSprites()
 
     const scene = new Scene2D({
-        background: COLORS.bg,
+        background: '#091224',
         filter: 'nearest',
-        ySort: true,
+        ySort: false,
     })
 
     const s = scene
         .system(Controls)
+        .system(TrainWorld)
         .system(Hud)
         .system(GameMode)
 
     s.game.setup()
 
     const wakeBtn = UIButton(
-        UIText('Проснуться').style({ color: '#1b140d', fontSize: 18 }),
+        UIText('Проснуться').style({ color: '#17120c', fontSize: 18 }),
     )
         .style({
-            backgroundColor: COLORS.accent,
+            backgroundColor: UI.accent,
             borderRadius: 14,
             paddingVertical: 14,
-            paddingHorizontal: 36,
-            marginTop: 32,
+            paddingHorizontal: 38,
+            marginTop: 34,
             alignItems: 'center',
             justifyContent: 'center',
-            $pressed: { backgroundColor: COLORS.accentPressed },
+            $pressed: { backgroundColor: UI.accentPressed },
         })
         .named('wake-up')
         .onClick(() => {
@@ -42,12 +44,12 @@ export async function boot(): Promise<void> {
 
     const intro = UIScreen(
         UIColumn(
-            UIText('CLACK-CLACK').style({ color: COLORS.textMuted, fontSize: 14 }),
-            UIText('…где…?').style({ color: COLORS.text, fontSize: 34, marginTop: 12 }),
+            UIText('CLACK-CLACK').style({ color: UI.muted, fontSize: 13 }),
+            UIText('…где…?').style({ color: UI.text, fontSize: 36, marginTop: 14 }),
             wakeBtn,
         ).style({ alignItems: 'center', justifyContent: 'center', padding: 32 }),
     )
-        .style({ backgroundColor: '#050407', alignItems: 'center', justifyContent: 'center' })
+        .style({ backgroundColor: '#05070d', alignItems: 'center', justifyContent: 'center' })
         .named('intro')
 
     intro.open()

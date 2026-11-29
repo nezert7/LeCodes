@@ -1,8 +1,6 @@
 import { NO_INPUT, type PlayerInput } from './input'
 
-export type PadButtons = {
-    up: UIButton
-    down: UIButton
+export type SidePadButtons = {
     left: UIButton
     right: UIButton
 }
@@ -11,9 +9,9 @@ export class Controls extends System<'controls', Scene2D> {
     input: PlayerInput = NO_INPUT
     blocked = false
 
-    private pad: PadButtons | null = null
+    private pad: SidePadButtons | null = null
     private pendingInteract = false
-    private walkTarget: { x: number; y: number } | null = null
+    private pendingTapX: number | null = null
 
     private onKey = (e: InputKeyEvent): void => {
         if (e.repeat || this.blocked) return
@@ -24,7 +22,7 @@ export class Controls extends System<'controls', Scene2D> {
 
     private onSceneClick = (ev: ClickEvent): void => {
         if (this.blocked) return
-        this.walkTarget = { x: ev.worldX, y: ev.worldY }
+        this.pendingTapX = ev.worldX
     }
 
     onAttach(): void {
@@ -37,55 +35,50 @@ export class Controls extends System<'controls', Scene2D> {
         this.scene.removeEventListener('click', this.onSceneClick)
     }
 
-    bindPad(buttons: PadButtons): void {
-        this.pad = buttons
+    bindPad(pad: SidePadButtons): void {
+        this.pad = pad
     }
 
     requestInteract(): void {
         if (!this.blocked) this.pendingInteract = true
     }
 
-    clearWalkTarget(): void {
-        this.walkTarget = null
+    clearPending(): void {
+        this.pendingInteract = false
+        this.pendingTapX = null
     }
 
     updateBefore(): void {
         if (this.blocked) {
             this.input = NO_INPUT
-            this.walkTarget = null
             this.pendingInteract = false
+            this.pendingTapX = null
             return
         }
 
-        const p = this.pad
-        const left = Input.key('ArrowLeft') || Input.key('KeyA') || Boolean(p?.left.isPressed)
-        const right = Input.key('ArrowRight') || Input.key('KeyD') || Boolean(p?.right.isPressed)
-        const up = Input.key('ArrowUp') || Input.key('KeyW') || Boolean(p?.up.isPressed)
-        const down = Input.key('ArrowDown') || Input.key('KeyS') || Boolean(p?.down.isPressed)
-
+        const left = Input.key('ArrowLeft') || Input.key('KeyA') || Boolean(this.pad?.left.isPressed)
+        const right = Input.key('ArrowRight') || Input.key('KeyD') || Boolean(this.pad?.right.isPressed)
         const moveX = (right ? 1 : 0) - (left ? 1 : 0)
-        const moveY = (up ? 1 : 0) - (down ? 1 : 0)
 
-        if (moveX !== 0 || moveY !== 0) {
-            this.walkTarget = null
+        if (moveX !== 0) {
+            this.pendingTapX = null
         }
 
         this.input = {
             moveX,
-            moveY,
             interact: this.pendingInteract,
-            walkTarget: this.walkTarget,
+            tapWorldX: this.pendingTapX,
         }
     }
 
     consume(): PlayerInput {
         const out: PlayerInput = {
             moveX: this.input.moveX,
-            moveY: this.input.moveY,
             interact: this.pendingInteract,
-            walkTarget: this.walkTarget,
+            tapWorldX: this.pendingTapX,
         }
         this.pendingInteract = false
+        this.pendingTapX = null
         return out
     }
 }

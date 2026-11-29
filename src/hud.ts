@@ -1,223 +1,934 @@
-import { COLORS } from './config'
-import type { PadButtons } from './controls'
+import { UI } from './config'
+import type { SidePadButtons } from './controls'
 
-export type DialogChoice = {
+export type ChoiceItem = {
     id: string
     label: string
     onPick: () => void
 }
 
-export type DialogState = {
+export type DialogView = {
+    badge?: string
     speaker: string
     text: string
-    choices?: DialogChoice[]
-    onClose?: () => void
+    choices?: ChoiceItem[]
+    nextLabel?: string
+    onNext?: () => void
+    onBack?: () => void
 }
 
-export type TicketData = {
-    unlocked: boolean
-    route: string
-    notes: string[]
+export type FactorySignals = {
+    pressure: Signal<number>
+    steam: Signal<number>
+    stamina: Signal<number>
+    hint: Signal<string>
+    pressTarget: Signal<string>
 }
 
 export class Hud extends System<'hud', Scene2D> {
-    private carTitle = signal('')
-    private carSubtitle = signal('')
+    private chapter = signal('')
+    private title = signal('')
+    private subtitle = signal('')
     private nearbyLabel = signal('')
-    private hasTicket = signal(false)
+    private ticketReady = signal(false)
+    private hasSoldier = signal(false)
+    private hudVisible = signal(true)
 
     private onInteractCb: (() => void) | null = null
-    private onOpenTicketCb: (() => void) | null = null
+    private onTicketCb: (() => void) | null = null
 
     private baseWidgets: UIWidget[] = []
-    private padButtons!: PadButtons
+    private padButtons!: SidePadButtons
+    private holdButton: UIButton | null = null
 
     onAttach(): void {
         const header = UIWidget(
             UIColumn(
-                UIText(() => this.carTitle.value).style({ color: COLORS.text, fontSize: 16 }),
-                UIText(() => this.carSubtitle.value).style({ color: COLORS.textMuted, fontSize: 12 }),
+                UIText(() => this.chapter.value).style({ color: UI.accent, fontSize: 11 }),
+                UIText(() => this.title.value).style({ color: UI.text, fontSize: 16 }),
+                UIText(() => this.subtitle.value).style({ color: UI.muted, fontSize: 12 }),
             ).style({
-                backgroundColor: COLORS.panel,
+                backgroundColor: UI.bgDark,
                 borderRadius: 12,
                 paddingVertical: 8,
                 paddingHorizontal: 14,
+                gap: 2,
             }),
         ).style({ top: 'safe-top', left: 16 })
 
-        const ticketBtn = UIButton(
-            UIText(() => (this.hasTicket.value ? 'Билет' : '???')).style({ color: COLORS.text, fontSize: 14 }),
+        const bagBtn = UIButton(
+            UIText(() => {
+                if (!this.ticketReady.value) return 'Карман: пусто'
+                return this.hasSoldier.value ? 'Билет · Солдатик' : 'Билет'
+            }).style({ color: UI.text, fontSize: 13 }),
         )
             .style({
-                backgroundColor: COLORS.panel,
+                backgroundColor: UI.bgDark,
                 borderRadius: 12,
                 paddingVertical: 10,
                 paddingHorizontal: 14,
-                $pressed: { backgroundColor: COLORS.padPressed },
+                $pressed: { backgroundColor: UI.padPressed },
             })
             .named('open-ticket')
-            .onClick(() => this.onOpenTicketCb?.())
+            .onClick(() => this.onTicketCb?.())
 
-        const topRight = UIWidget(ticketBtn).style({ top: 'safe-top', right: 16 })
+        const topRight = UIWidget(bagBtn).style({ top: 'safe-top', right: 16 })
 
-        const makePadBtn = (label: string, name: string) =>
-            UIButton(UIText(label).style({ color: COLORS.text, fontSize: 18 }))
+        const makeArrow = (glyph: string, name: string) =>
+            UIButton(UIText(glyph).style({ color: UI.text, fontSize: 20 }))
                 .style({
-                    width: 46,
-                    height: 46,
-                    backgroundColor: COLORS.pad,
+                    width: 52,
+                    height: 48,
+                    backgroundColor: UI.pad,
                     borderRadius: 12,
                     alignItems: 'center',
                     justifyContent: 'center',
-                    $pressed: { backgroundColor: COLORS.padPressed },
+                    $pressed: { backgroundColor: UI.padPressed },
                 })
                 .named(name)
 
-        const up = makePadBtn('▲', 'pad-up')
-        const down = makePadBtn('▼', 'pad-down')
-        const left = makePadBtn('◄', 'pad-left')
-        const right = makePadBtn('►', 'pad-right')
-        this.padButtons = { up, down, left, right }
+        const left = makeArrow('◄', 'pad-left')
+        const right = makeArrow('►', 'pad-right')
+        this.padButtons = { left, right }
 
-        const dpadWidget = UIWidget(
-            UIColumn(
-                up,
-                UIRow(left, down, right).style({ gap: 6 }),
-            ).style({ alignItems: 'center', gap: 6 }),
-        ).style({ bottom: 28, left: 18 })
+        const moveWidget = UIWidget(
+            UIRow(left, right).style({ gap: 10 }),
+        ).style({ bottom: 26, left: 16 })
 
         const actionBtn = UIButton(
-            UIText(() => (this.nearbyLabel.value ? `? ${this.nearbyLabel.value}` : 'Осмотреться')).style({
-                color: '#1b140d',
-                fontSize: 15,
+            UIText(() => (this.nearbyLabel.value ? `? ${this.nearbyLabel.value}` : 'Иди по вагону (тап по полу)')).style({
+                color: '#17120c',
+                fontSize: 14,
             }),
         )
             .style({
-                backgroundColor: COLORS.accent,
+                backgroundColor: UI.accent,
                 borderRadius: 14,
                 paddingVertical: 14,
                 paddingHorizontal: 18,
-                $pressed: { backgroundColor: COLORS.accentPressed },
+                $pressed: { backgroundColor: UI.accentPressed },
             })
             .named('interact')
             .onClick(() => this.onInteractCb?.())
 
-        const actionWidget = UIWidget(actionBtn).style({ bottom: 38, right: 18 })
+        const actionWidget = UIWidget(actionBtn).style({ bottom: 26, right: 16 })
 
-        this.baseWidgets = [header, topRight, dpadWidget, actionWidget]
+        this.baseWidgets = [header, topRight, moveWidget, actionWidget]
         this.scene.widgets(...this.baseWidgets)
     }
 
-    getPadButtons(): PadButtons {
+    getPadButtons(): SidePadButtons {
         return this.padButtons
     }
 
-    bindCallbacks(onInteract: () => void, onOpenTicket: () => void): void {
-        this.onInteractCb = onInteract
-        this.onOpenTicketCb = onOpenTicket
+    isHoldPressed(): boolean {
+        return Boolean(this.holdButton?.isPressed)
     }
 
-    setCarHeader(title: string, subtitle: string): void {
-        this.carTitle.value = title
-        this.carSubtitle.value = subtitle
+    bindCallbacks(onInteract: () => void, onTicket: () => void): void {
+        this.onInteractCb = onInteract
+        this.onTicketCb = onTicket
+    }
+
+    setSceneHeader(chapter: string, title: string, subtitle: string): void {
+        this.chapter.value = chapter
+        this.title.value = title
+        this.subtitle.value = subtitle
     }
 
     setNearby(label: string): void {
         this.nearbyLabel.value = label
     }
 
-    setTicketUnlocked(unlocked: boolean): void {
-        this.hasTicket.value = unlocked
+    setPocket(hasTicket: boolean, hasSoldier: boolean): void {
+        this.ticketReady.value = hasTicket
+        this.hasSoldier.value = hasSoldier
     }
 
-    showDialog(dialog: DialogState): void {
-        const choiceNodes = (dialog.choices ?? []).map((ch) =>
-            UIButton(UIText(ch.label).style({ color: COLORS.text, fontSize: 15 }))
+    clearOverlay(): void {
+        this.holdButton = null
+        this.hudVisible.value = true
+        this.scene.widgets(...this.baseWidgets)
+    }
+
+    private setOverlay(overlay: UIWidget, keepHeader = true): void {
+        this.holdButton = null
+        if (keepHeader) {
+            this.scene.widgets(this.baseWidgets[0], overlay)
+        } else {
+            this.scene.widgets(overlay)
+        }
+    }
+
+    private makeBackButton(onBack: () => void): UIButton {
+        return UIButton(UIText('← Назад').style({ color: UI.muted, fontSize: 13 }))
+            .style({
+                backgroundColor: UI.cardLight,
+                borderRadius: 10,
+                paddingVertical: 7,
+                paddingHorizontal: 12,
+                $pressed: { backgroundColor: UI.padPressed },
+            })
+            .named('fp-back')
+            .onClick(onBack)
+    }
+
+    // --- 1-Е ЛИЦО: ДИАЛОГ / ПОВЕСТВОВАНИЕ ---
+    showDialog(view: DialogView): void {
+        const topRow = UIRow(
+            UIText(view.badge ?? '1-Е ЛИЦО').style({ color: UI.accent, fontSize: 11 }),
+            UISpacer(),
+            ...(view.onBack ? [this.makeBackButton(view.onBack)] : []),
+        ).style({ alignItems: 'center' })
+
+        const choicesNodes = (view.choices ?? []).map((ch) =>
+            UIButton(UIText(ch.label).style({ color: UI.text, fontSize: 15 }))
                 .style({
-                    backgroundColor: '#2c2438',
-                    borderRadius: 10,
-                    paddingVertical: 11,
-                    paddingHorizontal: 14,
+                    backgroundColor: UI.cardLight,
+                    borderRadius: 12,
+                    paddingVertical: 12,
+                    paddingHorizontal: 16,
                     alignItems: 'center',
-                    $pressed: { backgroundColor: COLORS.padPressed },
+                    $pressed: { backgroundColor: UI.padPressed },
                 })
                 .named(`choice-${ch.id}`)
-                .onClick(() => ch.onPick()),
+                .onClick(ch.onPick),
         )
 
-        const footerNodes =
-            choiceNodes.length > 0
-                ? choiceNodes
+        const footer =
+            choicesNodes.length > 0
+                ? choicesNodes
                 : [
-                    UIButton(UIText('Дальше').style({ color: '#1b140d', fontSize: 15 }))
+                    UIButton(UIText(view.nextLabel ?? 'Дальше').style({ color: '#17120c', fontSize: 15 }))
                         .style({
-                            backgroundColor: COLORS.accent,
-                            borderRadius: 10,
-                            paddingVertical: 11,
-                            paddingHorizontal: 18,
+                            backgroundColor: UI.accent,
+                            borderRadius: 12,
+                            paddingVertical: 12,
+                            paddingHorizontal: 20,
                             alignItems: 'center',
-                            $pressed: { backgroundColor: COLORS.accentPressed },
+                            $pressed: { backgroundColor: UI.accentPressed },
                         })
                         .named('dialog-next')
-                        .onClick(() => {
-                            this.hideOverlay()
-                            dialog.onClose?.()
-                        }),
+                        .onClick(() => view.onNext?.()),
                 ]
 
         const overlay = UIWidget(
             UIColumn(
-                UIText(dialog.speaker).style({ color: COLORS.accent, fontSize: 14 }),
-                UIText(dialog.text).style({ color: COLORS.text, fontSize: 16 }),
-                UIColumn(...footerNodes).style({ gap: 8, marginTop: 8 }),
+                topRow,
+                UIText(view.speaker).style({ color: UI.accent, fontSize: 15, marginTop: 4 }),
+                UIText(view.text).style({ color: UI.text, fontSize: 16, marginTop: 4 }),
+                UIColumn(...footer).style({ gap: 8, marginTop: 12 }),
             ).style({
-                backgroundColor: COLORS.panel,
-                borderRadius: 16,
+                backgroundColor: UI.card,
+                borderRadius: 18,
                 padding: 18,
-                gap: 8,
+                gap: 4,
             }),
         ).style({ left: 16, right: 16, bottom: 24 })
 
-        this.scene.widgets(...this.baseWidgets, overlay)
+        this.setOverlay(overlay)
     }
 
-    showTicket(ticket: TicketData, onClose: () => void): void {
-        const lines =
-            ticket.notes.length > 0
-                ? ticket.notes.map((n) => UIText(`• ${n}`).style({ color: COLORS.text, fontSize: 14 }))
-                : [UIText('Чернила стерлись. Ни даты, ни станции.').style({ color: COLORS.textMuted, fontSize: 14 })]
+    // --- СЦЕНА 1: МЯТЫЙ БИЛЕТ (два коротких свайпа/разворота в стороны) ---
+    showTicketUnfold(leftOpen: boolean, rightOpen: boolean, onUnfoldLeft: () => void, onUnfoldRight: () => void, onDone: () => void, onBack: () => void): void {
+        const unfolded = leftOpen && rightOpen
+
+        const ticketVisual = unfolded
+            ? UIColumn(
+                UIText('СТЁРТАЯ ПЕЧАТЬ · [ ░ ░ ░ ]').style({ color: '#7a6345', fontSize: 12 }),
+                UIText('«...ЕЧНАЯ»').style({ color: '#2b2013', fontSize: 28, marginTop: 8 }),
+                UIText('Дата: [стерто] · Место: [стерто]').style({ color: '#6b563c', fontSize: 12, marginTop: 6 }),
+            ).style({
+                backgroundColor: '#efe3c6',
+                borderRadius: 12,
+                padding: 20,
+                alignItems: 'center',
+            })
+            : UIRow(
+                UIButton(UIText(leftOpen ? 'Развёрнуто ✓' : '◄ Потянуть левый край').style({ color: '#2b2013', fontSize: 14 }))
+                    .style({
+                        flex: 1,
+                        backgroundColor: leftOpen ? '#efe3c6' : '#d6c59e',
+                        borderRadius: 10,
+                        paddingVertical: 24,
+                        paddingHorizontal: 10,
+                        alignItems: 'center',
+                    })
+                    .named('ticket-left')
+                    .onClick(onUnfoldLeft),
+                UIButton(UIText(rightOpen ? 'Развёрнуто ✓' : 'Потянуть правый край ►').style({ color: '#2b2013', fontSize: 14 }))
+                    .style({
+                        flex: 1,
+                        backgroundColor: rightOpen ? '#efe3c6' : '#d6c59e',
+                        borderRadius: 10,
+                        paddingVertical: 24,
+                        paddingHorizontal: 10,
+                        alignItems: 'center',
+                    })
+                    .named('ticket-right')
+                    .onClick(onUnfoldRight),
+            ).style({ gap: 8 })
 
         const overlay = UIWidget(
             UIColumn(
-                UIText('БИЛЕТ · CLACK-CLACK').style({ color: COLORS.accent, fontSize: 16 }),
-                UIText(ticket.route).style({ color: COLORS.textMuted, fontSize: 13 }),
-                UIColumn(...lines).style({ gap: 6, marginTop: 8 }),
-                UIButton(UIText('Убрать в карман').style({ color: '#1b140d', fontSize: 15 }))
+                UIRow(
+                    UIText('1-Е ЛИЦО · БИЛЕТ').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText(unfolded ? 'Билет развёрнут. Всё стёрто, кроме обрывка слова.' : 'Билет сложен вдвое. Разверни края в стороны:').style({
+                    color: UI.text,
+                    fontSize: 15,
+                    marginTop: 8,
+                    marginBottom: 10,
+                }),
+                ticketVisual,
+                ...(unfolded
+                    ? [
+                        UIButton(UIText('Убрать билет в карман').style({ color: '#17120c', fontSize: 15 }))
+                            .style({
+                                backgroundColor: UI.accent,
+                                borderRadius: 12,
+                                paddingVertical: 12,
+                                marginTop: 14,
+                                alignItems: 'center',
+                            })
+                            .named('ticket-take')
+                            .onClick(onDone),
+                    ]
+                    : []),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 32 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 1: СТАКАН С ЧАЕМ ---
+    showTeaCloseUp(gripped: boolean, onGrip: () => void, onDone: () => void, onBack: () => void): void {
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · ПОДСТАКАННИК').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIColumn(
+                    UIText(gripped ? '✦ Звон ложечки · Тёплая вспышка ✦' : 'Гранёный стакан в подстаканнике').style({
+                        color: gripped ? '#ffe8a3' : UI.text,
+                        fontSize: 16,
+                    }),
+                    UIText(gripped ? '«Ещё горячий... Я же только проснулся.»' : 'Над чаем поднимается тонкий пар.').style({
+                        color: UI.text,
+                        fontSize: 15,
+                        marginTop: 8,
+                    }),
+                ).style({
+                    backgroundColor: gripped ? '#4a3519' : '#1d2433',
+                    borderRadius: 14,
+                    padding: 18,
+                    marginTop: 10,
+                    alignItems: 'center',
+                }),
+                UIButton(UIText(gripped ? 'Поставить стакан' : 'Обхватить подстаканник ладонями').style({ color: '#17120c', fontSize: 15 }))
                     .style({
-                        backgroundColor: COLORS.accent,
-                        borderRadius: 10,
-                        paddingVertical: 11,
-                        paddingHorizontal: 16,
+                        backgroundColor: UI.accent,
+                        borderRadius: 12,
+                        paddingVertical: 12,
                         marginTop: 12,
                         alignItems: 'center',
                     })
-                    .named('close-ticket')
-                    .onClick(() => {
-                        this.hideOverlay()
-                        onClose()
-                    }),
-            ).style({
-                backgroundColor: '#221b18f5',
-                borderRadius: 16,
-                padding: 20,
-                gap: 6,
-            }),
-        ).style({ left: 20, right: 20, top: 120 })
+                    .named('tea-action')
+                    .onClick(gripped ? onDone : onGrip),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 32 })
 
-        this.scene.widgets(...this.baseWidgets, overlay)
+        this.setOverlay(overlay)
     }
 
-    hideOverlay(): void {
-        this.scene.widgets(...this.baseWidgets)
+    // --- СЦЕНА 1: ГАЗЕТА НА ВЕСЬ ЭКРАН ---
+    showNewspaper(focused: boolean, onFocus: () => void, onClose: () => void): void {
+        const bodyText = focused
+            ? '▓▒░ …поезд отправля░░ся в… ░▒▓\n…не забывай, ты обещал верн░░░ся…\n(В голове звучит приглушённый знакомый голос)'
+            : 'ВЕЧЕРНИЙ ВЫПУСК · 19░░ ГОД\nПолоса новостей о городском заводе и смене маршрутов.\nСтрочки дрожат, когда пытаешься прочитать дату.'
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · РАЗВОРОТ ГАЗЕТЫ').style({ color: '#5c4b36', fontSize: 12 }),
+                    UISpacer(),
+                    UIButton(UIText('Отложить').style({ color: '#f4efe6', fontSize: 13 }))
+                        .style({ backgroundColor: '#403428', borderRadius: 8, paddingVertical: 6, paddingHorizontal: 12 })
+                        .named('paper-close')
+                        .onClick(onClose),
+                ).style({ alignItems: 'center' }),
+                UIText(bodyText).style({ color: '#2b2218', fontSize: 16, marginTop: 14 }),
+                UIButton(UIText(focused ? 'Буквы снова плывут…' : 'Попытаться сфокусироваться на тексте').style({ color: '#f4efe6', fontSize: 14 }))
+                    .style({
+                        backgroundColor: '#594734',
+                        borderRadius: 10,
+                        paddingVertical: 12,
+                        marginTop: 18,
+                        alignItems: 'center',
+                    })
+                    .named('paper-focus')
+                    .onClick(onFocus),
+            ).style({ backgroundColor: '#dfd3bc', borderRadius: 16, padding: 20 }),
+        ).style({ left: 16, right: 16, top: 88 })
+
+        this.setOverlay(overlay, false)
+    }
+
+    // --- СЦЕНА 1: ЗАПОТЕВШЕЕ ЗЕРКАЛО (стираем туман по сетке 3×3) ---
+    showFogMirror(wiped: boolean[], flashOld: boolean, onWipe: (idx: number) => void, onBack: () => void): void {
+        const count = wiped.filter(Boolean).length
+
+        const makeRow = (start: number) =>
+            UIRow(
+                ...[0, 1, 2].map((off) => {
+                    const i = start + off
+                    const clear = wiped[i]
+                    return UIButton(
+                        UIText(flashOld && i === 4 ? 'С Е Д И Н А' : clear ? '·' : '≈≈').style({
+                            color: flashOld ? '#ffffff' : clear ? '#6e8ba3' : '#b7d0e3',
+                            fontSize: flashOld && i === 4 ? 12 : 16,
+                        }),
+                    )
+                        .style({
+                            flex: 1,
+                            height: 54,
+                            backgroundColor: flashOld ? '#3b4b5c' : clear ? '#243547' : '#8aa5ba',
+                            borderRadius: 8,
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                        })
+                        .named(`fog-${i}`)
+                        .onClick(() => onWipe(i))
+                }),
+            ).style({ gap: 6 })
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText(`1-Е ЛИЦО · ЗЕРКАЛО (${count}/6)`).style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText(
+                    flashOld
+                        ? 'На долю секунды в тумане мелькнул силуэт старика… и стекло снова затянуло.'
+                        : 'Проводи и нажимай по запотевшим участкам стекла, чтобы стереть туман:',
+                ).style({ color: UI.text, fontSize: 14, marginTop: 8, marginBottom: 10 }),
+                UIColumn(makeRow(0), makeRow(3), makeRow(6)).style({ gap: 6 }),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 28 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 2: МЕНЮ ДЕТСТВА ---
+    showDiningMenu(
+        selectedDish: string | null,
+        onPickDish: (dish: string) => void,
+        onStartTea: () => void,
+        onBack: () => void,
+    ): void {
+        const items = [
+            { id: 'borsch', name: 'Домашний борщ', note: '«со сметаной и горбушкой»' },
+            { id: 'oladyi', name: 'Оладьи со сгущёнкой', note: '«как в воскресенье утром»' },
+            { id: 'tea_lemon', name: 'Чай с лимоном', note: '«три ложки сахара»' },
+        ]
+
+        const rows = items.map((it) => {
+            const picked = selectedDish === it.name
+            return UIButton(
+                UIColumn(
+                    UIText(it.name).style({ color: picked ? '#17120c' : UI.text, fontSize: 16 }),
+                    ...(picked ? [UIText(it.note).style({ color: '#452c14', fontSize: 13 })] : []),
+                ).style({ alignItems: 'center', gap: 2 }),
+            )
+                .style({
+                    backgroundColor: picked ? '#f2cf83' : UI.cardLight,
+                    borderRadius: 12,
+                    paddingVertical: 12,
+                    paddingHorizontal: 14,
+                    alignItems: 'center',
+                })
+                .named(`menu-${it.id}`)
+                .onClick(() => onPickDish(it.name))
+        })
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · МЕНЮ').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText('Нажми на блюдо, чтобы вспомнить вкус:').style({ color: UI.muted, fontSize: 13, marginTop: 6, marginBottom: 8 }),
+                UIColumn(...rows).style({ gap: 8 }),
+                ...(selectedDish
+                    ? [
+                        UIButton(UIText('Пообедать и размешать чай →').style({ color: '#17120c', fontSize: 15 }))
+                            .style({
+                                backgroundColor: UI.accent,
+                                borderRadius: 12,
+                                paddingVertical: 12,
+                                marginTop: 12,
+                                alignItems: 'center',
+                            })
+                            .named('menu-eat')
+                            .onClick(onStartTea),
+                    ]
+                    : []),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 26 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 2: РАЗМЕШИВАНИЕ САХАРА ПО КРУГУ + ПОДЪЁМ СТАКАНА (ОЛОВЯННЫЙ СОЛДАТИК) ---
+    showDiningStir(
+        step: number,
+        glassLifted: boolean,
+        onStirZone: (zone: number) => void,
+        onLiftGlass: () => void,
+        onTakeSoldier: () => void,
+    ): void {
+        const doneStir = step >= 8
+        const nextZone = step % 4
+
+        const makeZone = (z: number, label: string) =>
+            UIButton(UIText(label).style({ color: nextZone === z ? '#17120c' : UI.text, fontSize: 16 }))
+                .style({
+                    width: 72,
+                    height: 44,
+                    backgroundColor: nextZone === z ? UI.accent : UI.cardLight,
+                    borderRadius: 12,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                })
+                .named(`stir-${z}`)
+                .onClick(() => onStirZone(z))
+
+        let content: UINode
+        if (!doneStir) {
+            content = UIColumn(
+                UIText(`Размешай сахар по часовой стрелке (${step}/8):`).style({ color: UI.text, fontSize: 15 }),
+                UIColumn(
+                    makeZone(0, '▲'),
+                    UIRow(makeZone(3, '◄'), UIText('☕').style({ color: UI.accent, fontSize: 22 }), makeZone(1, '►')).style({
+                        gap: 14,
+                        alignItems: 'center',
+                    }),
+                    makeZone(2, '▼'),
+                ).style({ alignItems: 'center', gap: 8, marginTop: 12 }),
+            ).style({ alignItems: 'center' })
+        } else if (!glassLifted) {
+            content = UIColumn(
+                UIText('Голос матери: «Не торопись, ешь спокойно. Успеешь ещё нагуляться.»').style({
+                    color: '#ffe3a3',
+                    fontSize: 15,
+                }),
+                UIText('Стакан пуст, но под дном что-то блестит…').style({ color: UI.muted, fontSize: 13, marginTop: 8 }),
+                UIButton(UIText('▲ Поднять пустой стакан (свайп вверх)').style({ color: '#17120c', fontSize: 15 }))
+                    .style({
+                        backgroundColor: UI.accent,
+                        borderRadius: 12,
+                        paddingVertical: 13,
+                        paddingHorizontal: 18,
+                        marginTop: 14,
+                        alignItems: 'center',
+                    })
+                    .named('lift-glass')
+                    .onClick(onLiftGlass),
+            )
+        } else {
+            content = UIColumn(
+                UIText('ЯКОРЬ ПАМЯТИ').style({ color: UI.accent, fontSize: 12 }),
+                UIText('Под стаканом лежит маленький оловянный солдатик со сколотой краской.').style({
+                    color: UI.text,
+                    fontSize: 16,
+                    marginTop: 6,
+                }),
+                UIButton(UIText('Забрать солдатика с собой').style({ color: '#17120c', fontSize: 15 }))
+                    .style({
+                        backgroundColor: UI.accent,
+                        borderRadius: 12,
+                        paddingVertical: 13,
+                        marginTop: 14,
+                        alignItems: 'center',
+                    })
+                    .named('take-soldier')
+                    .onClick(onTakeSoldier),
+            )
+        }
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIText('1-Е ЛИЦО · СТОЛИК В РЕСТОРАНЕ').style({ color: UI.accent, fontSize: 12, marginBottom: 8 }),
+                content,
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 28 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 3: КАССЕТНЫЙ ПЛЕЕР (удержание кнопки перемотки) ---
+    showCassettePlayer(progressSig: Signal<number>, statusSig: Signal<string>, onBack: () => void): void {
+        const holdBtn = UIButton(
+            UIText('⏪ УДЕРЖИВАТЬ ПЕРЕМОТКУ').style({ color: '#17120c', fontSize: 15 }),
+        )
+            .style({
+                backgroundColor: UI.accent,
+                borderRadius: 14,
+                paddingVertical: 16,
+                marginTop: 14,
+                alignItems: 'center',
+                $pressed: { backgroundColor: '#ffcf73' },
+            })
+            .named('cassette-hold')
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · КАССЕТНЫЙ ПЛЕЕР').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText('Зажми и держи перемотку, пока шум не станет чистой мелодией:').style({
+                    color: UI.text,
+                    fontSize: 14,
+                    marginTop: 8,
+                }),
+                UIText(() => statusSig.value).style({ color: '#ff9ec2', fontSize: 15, marginTop: 10 }),
+                UIText(() => {
+                    const pct = Math.round(progressSig.value * 100)
+                    const filled = Math.round(progressSig.value * 12)
+                    return `[${'█'.repeat(filled)}${'░'.repeat(12 - filled)}] ${pct}%`
+                }).style({ color: UI.accent, fontSize: 14, marginTop: 6 }),
+                holdBtn,
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 28 })
+
+        this.setOverlay(overlay)
+        this.holdButton = holdBtn
+    }
+
+    // --- СЦЕНА 3: НАСТРОЙКА ГИТАРЫ (3 колка) ---
+    showGuitarTuner(
+        pegs: [number, number, number],
+        targets: [number, number, number],
+        onAdjust: (idx: number, delta: number) => void,
+        onDone: () => void,
+        onBack: () => void,
+    ): void {
+        const allTuned = pegs.every((v, i) => v === targets[i])
+        const names = ['Струна 1 (E)', 'Струна 2 (B)', 'Струна 3 (G)']
+
+        const rows = [0, 1, 2].map((i) => {
+            const ok = pegs[i] === targets[i]
+            const hint = ok ? '✓ ЧИСТО' : pegs[i] < targets[i] ? 'Ниже (подтяни ▲)' : 'Выше (ослабь ▼)'
+            return UIRow(
+                UIColumn(
+                    UIText(names[i]).style({ color: UI.text, fontSize: 14 }),
+                    UIText(hint).style({ color: ok ? UI.ok : UI.muted, fontSize: 12 }),
+                ).style({ flex: 1 }),
+                UIButton(UIText('▼').style({ color: UI.text, fontSize: 16 }))
+                    .style({ width: 42, height: 38, backgroundColor: UI.cardLight, borderRadius: 10, alignItems: 'center', justifyContent: 'center' })
+                    .named(`peg-${i}-down`)
+                    .onClick(() => onAdjust(i, -1)),
+                UIButton(UIText('▲').style({ color: UI.text, fontSize: 16 }))
+                    .style({ width: 42, height: 38, backgroundColor: UI.cardLight, borderRadius: 10, alignItems: 'center', justifyContent: 'center' })
+                    .named(`peg-${i}-up`)
+                    .onClick(() => onAdjust(i, 1)),
+            ).style({ gap: 8, alignItems: 'center', backgroundColor: '#1a1f2e', borderRadius: 10, padding: 10 })
+        })
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · ГИТАРА').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText('Подкрути 3 колка, пока каждая струна не зазвучит чисто:').style({
+                    color: UI.text,
+                    fontSize: 14,
+                    marginTop: 6,
+                    marginBottom: 8,
+                }),
+                UIColumn(...rows).style({ gap: 8 }),
+                ...(allTuned
+                    ? [
+                        UIButton(UIText('Сыграть аккорд памяти').style({ color: '#17120c', fontSize: 15 }))
+                            .style({ backgroundColor: UI.ok, borderRadius: 12, paddingVertical: 12, marginTop: 12, alignItems: 'center' })
+                            .named('guitar-done')
+                            .onClick(onDone),
+                    ]
+                    : []),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 26 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 3: ПОРВАННОЕ ФОТО ДРУЗЕЙ (4 фрагмента в центр) ---
+    showPhotoPuzzle(placed: boolean[], onPlace: (idx: number) => void, onDone: () => void, onBack: () => void): void {
+        const allDone = placed.every(Boolean)
+        const labels = ['Двор и скамейка', 'Чья-то рука на плече', 'Гитара у стены', 'Подпись «Лето 89»']
+
+        const pieces = labels.map((label, i) =>
+            UIButton(UIText(placed[i] ? `✓ ${label}` : `+ Положить фрагмент: ${label}`).style({ color: placed[i] ? '#17120c' : UI.text, fontSize: 14 }))
+                .style({
+                    backgroundColor: placed[i] ? '#dfd4c1' : UI.cardLight,
+                    borderRadius: 10,
+                    paddingVertical: 10,
+                    paddingHorizontal: 12,
+                    alignItems: 'center',
+                })
+                .named(`photo-${i}`)
+                .onClick(() => onPlace(i)),
+        )
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIRow(
+                    UIText('1-Е ЛИЦО · ПОРВАННОЕ ФОТО').style({ color: UI.accent, fontSize: 12 }),
+                    UISpacer(),
+                    this.makeBackButton(onBack),
+                ).style({ alignItems: 'center' }),
+                UIText(
+                    allDone
+                        ? 'Снимок сложен целиком… но лица друзей на нём полностью стёрты временем.'
+                        : 'Собери 4 фрагмента фотографии в центр стола:',
+                ).style({ color: UI.text, fontSize: 14, marginTop: 8, marginBottom: 10 }),
+                UIColumn(...pieces).style({ gap: 8 }),
+                ...(allDone
+                    ? [
+                        UIButton(UIText('Положить снимок на стол').style({ color: '#17120c', fontSize: 15 }))
+                            .style({ backgroundColor: UI.accent, borderRadius: 12, paddingVertical: 12, marginTop: 12, alignItems: 'center' })
+                            .named('photo-done')
+                            .onClick(onDone),
+                    ]
+                    : []),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 26 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 4: ГИГАНТСКАЯ ПАРОВАЯ ПАНЕЛЬ ЗАВОДА (3 зоны + выход «отпустить руки») ---
+    showFactoryPanel(
+        sigs: FactorySignals,
+        onValve: () => void,
+        onLever: () => void,
+        onPress: () => void,
+    ): void {
+        const bar = (v: number) => {
+            const clamped = Math.max(0, Math.min(1, v))
+            const n = Math.round(clamped * 10)
+            return `${'█'.repeat(n)}${'░'.repeat(10 - n)}`
+        }
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIText('1-Е ЛИЦО · ПАРОВАЯ ПАНЕЛЬ ЗАВОДА').style({ color: UI.danger, fontSize: 12 }),
+                UIText(() => `СИЛЫ: [${bar(sigs.stamina.value)}] ${Math.round(sigs.stamina.value * 100)}%`).style({
+                    color: UI.accent,
+                    fontSize: 13,
+                    marginTop: 6,
+                }),
+                UIText(() => `ДАВЛЕНИЕ: [${bar(sigs.pressure.value)}]  ·  ПАР: [${bar(sigs.steam.value)}]`).style({
+                    color: UI.text,
+                    fontSize: 12,
+                    marginTop: 4,
+                }),
+                UIText(() => sigs.hint.value).style({ color: UI.muted, fontSize: 13, marginTop: 8, marginBottom: 10 }),
+                UIRow(
+                    UIButton(
+                        UIColumn(
+                            UIText('⟳ ВЕНТИЛЬ').style({ color: UI.text, fontSize: 13 }),
+                            UIText('Крутить').style({ color: UI.muted, fontSize: 11 }),
+                        ).style({ alignItems: 'center' }),
+                    )
+                        .style({
+                            flex: 1,
+                            backgroundColor: '#3a2222',
+                            borderRadius: 12,
+                            paddingVertical: 18,
+                            alignItems: 'center',
+                            $pressed: { backgroundColor: '#663333' },
+                        })
+                        .named('fac-valve')
+                        .onClick(onValve),
+                    UIButton(
+                        UIColumn(
+                            UIText('⬇ РЫЧАГ').style({ color: '#17120c', fontSize: 13 }),
+                            UIText('Сброс пара').style({ color: '#3b260b', fontSize: 11 }),
+                        ).style({ alignItems: 'center' }),
+                    )
+                        .style({
+                            flex: 1,
+                            backgroundColor: UI.accent,
+                            borderRadius: 12,
+                            paddingVertical: 18,
+                            alignItems: 'center',
+                            $pressed: { backgroundColor: UI.accentPressed },
+                        })
+                        .named('fac-lever')
+                        .onClick(onLever),
+                    UIButton(
+                        UIColumn(
+                            UIText('■ ПРЕСС').style({ color: UI.text, fontSize: 13 }),
+                            UIText(() => sigs.pressTarget.value).style({ color: '#ffb8b8', fontSize: 11 }),
+                        ).style({ alignItems: 'center' }),
+                    )
+                        .style({
+                            flex: 1,
+                            backgroundColor: UI.danger,
+                            borderRadius: 12,
+                            paddingVertical: 18,
+                            alignItems: 'center',
+                            $pressed: { backgroundColor: '#ff6b6b' },
+                        })
+                        .named('fac-press')
+                        .onClick(onPress),
+                ).style({ gap: 8 }),
+            ).style({ backgroundColor: '#121317f5', borderRadius: 18, padding: 18 }),
+        ).style({ left: 14, right: 14, bottom: 24 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 5: ПРОТЯНУТЬ БИЛЕТ «ДОМОЙ» ПРОВОДНИЦЕ (компостер ЩЁЛК!) ---
+    showTicketPunch(punched: boolean, onSwipeUp: () => void, onContinue: () => void): void {
+        const overlay = UIWidget(
+            UIColumn(
+                UIText('1-Е ЛИЦО · БИЛЕТ').style({ color: '#7db7d9', fontSize: 12 }),
+                UIColumn(
+                    UIText(punched ? '◉ ПРОБИТО КОМПОСТЕРОМ · ЩЁЛК!' : 'БИЛЕТ · CLACK-CLACK').style({
+                        color: punched ? '#2e6b4e' : '#6b563c',
+                        fontSize: 12,
+                    }),
+                    UIText('ДОМОЙ').style({ color: '#1c1711', fontSize: 30, marginTop: 6 }),
+                    UIText('КОНЕЧНАЯ СТАНЦИЯ').style({ color: '#5c4b36', fontSize: 12, marginTop: 4 }),
+                ).style({
+                    backgroundColor: '#f5ebd6',
+                    borderRadius: 12,
+                    padding: 20,
+                    marginTop: 10,
+                    alignItems: 'center',
+                }),
+                UIButton(UIText(punched ? 'Слушать Проводницу' : '▲ Протянуть билет (свайп вверх)').style({ color: '#17120c', fontSize: 15 }))
+                    .style({
+                        backgroundColor: UI.accent,
+                        borderRadius: 12,
+                        paddingVertical: 13,
+                        marginTop: 14,
+                        alignItems: 'center',
+                    })
+                    .named('punch-ticket')
+                    .onClick(punched ? onContinue : onSwipeUp),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 28 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- СЦЕНА 6: ГЛАВНЫЙ РЫЧАГ ТОРМОЗА ---
+    showBrakeLever(stage: number, onPullDown: () => void): void {
+        const labels = [
+            'Положить ладонь на рычаг и потянуть вниз ⬇',
+            'Потянуть ниже… стук колёс замедляется ⬇',
+            'Ещё немного… поезд почти замер ⬇',
+            'Остановить состав ⬇',
+        ]
+        const bar = '█'.repeat(stage * 3) + '░'.repeat((4 - stage) * 3)
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIText('1-Е ЛИЦО · КАБИНА МАШИНИСТА').style({ color: '#6b9ab8', fontSize: 12 }),
+                UIText(`ТОРМОЗ: [${bar}]`).style({ color: UI.text, fontSize: 16, marginTop: 8 }),
+                UIText('За огромным стеклом — только тёплый белый свет.').style({ color: UI.muted, fontSize: 14, marginTop: 6 }),
+                UIButton(UIText(labels[Math.min(stage, 3)]).style({ color: '#ffffff', fontSize: 15 }))
+                    .style({
+                        backgroundColor: UI.danger,
+                        borderRadius: 14,
+                        paddingVertical: 16,
+                        marginTop: 14,
+                        alignItems: 'center',
+                        $pressed: { backgroundColor: '#b53838' },
+                    })
+                    .named('brake-pull')
+                    .onClick(onPullDown),
+            ).style({ backgroundColor: UI.card, borderRadius: 18, padding: 18 }),
+        ).style({ left: 16, right: 16, bottom: 28 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- ПРОСМОТР КАРМАНА / БИЛЕТА ---
+    showPocketModal(ticketTitle: string, notes: string[], hasSoldier: boolean, onClose: () => void): void {
+        const noteNodes =
+            notes.length > 0
+                ? notes.map((n) => UIText(`• ${n}`).style({ color: '#3b2d1c', fontSize: 13 }))
+                : [UIText('Чернила стёрты. Видно только «...ЕЧНАЯ».').style({ color: '#6b563c', fontSize: 13 })]
+
+        const overlay = UIWidget(
+            UIColumn(
+                UIText(`БИЛЕТ · ${ticketTitle}`).style({ color: '#2b2013', fontSize: 18 }),
+                ...(hasSoldier ? [UIText('★ В кармане: оловянный солдатик').style({ color: '#5c3d1e', fontSize: 13, marginTop: 4 })] : []),
+                UIColumn(...noteNodes).style({ gap: 5, marginTop: 10 }),
+                UIButton(UIText('Убрать в карман').style({ color: '#f4efe6', fontSize: 14 }))
+                    .style({ backgroundColor: '#3b2d1c', borderRadius: 10, paddingVertical: 11, marginTop: 14, alignItems: 'center' })
+                    .named('close-pocket')
+                    .onClick(onClose),
+            ).style({ backgroundColor: '#efe3c6', borderRadius: 16, padding: 20 }),
+        ).style({ left: 18, right: 18, top: 96 })
+
+        this.setOverlay(overlay)
+    }
+
+    // --- ФИНАЛ: БЕЛЫЙ СВЕТ И ТИТРЫ ---
+    showWhiteFade(): void {
+        const white = UIWidget(
+            UIColumn(
+                UIText('…').style({ color: '#9ab0bf', fontSize: 28 }),
+            ).style({ flex: 1, alignItems: 'center', justifyContent: 'center' }),
+        ).style({ top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#ffffff' })
+        this.setOverlay(white, false)
+    }
+
+    showCredits(summaryLines: string[], onReplay: () => void): void {
+        const screen = UIWidget(
+            UIColumn(
+                UIText('CLACK-CLACK').style({ color: '#2a333d', fontSize: 28 }),
+                UIText('THE LONG WAY HOME').style({ color: '#6b7b8c', fontSize: 13, marginTop: 4 }),
+                UIColumn(
+                    UIText('◉ ПРОБИТЫЙ БИЛЕТ · ДОМОЙ').style({ color: '#59452d', fontSize: 13 }),
+                    ...summaryLines.map((l) => UIText(`• ${l}`).style({ color: '#2b2116', fontSize: 14 })),
+                ).style({
+                    backgroundColor: '#f5ebd6',
+                    borderRadius: 14,
+                    padding: 18,
+                    gap: 6,
+                    marginTop: 22,
+                }),
+                UIText('Конечная. Спасибо, что прошёл этот путь.').style({ color: '#4c5c6b', fontSize: 14, marginTop: 18 }),
+                UIButton(UIText('Сесть в поезд снова').style({ color: '#ffffff', fontSize: 15 }))
+                    .style({
+                        backgroundColor: '#2a333d',
+                        borderRadius: 12,
+                        paddingVertical: 13,
+                        paddingHorizontal: 24,
+                        marginTop: 20,
+                        alignItems: 'center',
+                    })
+                    .named('replay')
+                    .onClick(onReplay),
+            ).style({ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 26 }),
+        ).style({ top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#fafdff' })
+
+        this.setOverlay(screen, false)
     }
 }
