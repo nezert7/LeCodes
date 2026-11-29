@@ -106,9 +106,12 @@ export class GameMode extends System<'game', Scene2D> {
     }
 
     start(): void {
-        this.scene.open()
+        if (Scene2D.active !== this.scene) {
+            this.scene.open()
+        }
         evt('scene_started', this.currentCar)
         this.controls.blocked = true
+        this.controls.clearPending()
         this.hud.showDialog({
             badge: 'ПРОБУЖДЕНИЕ',
             speaker: '…',
@@ -1112,6 +1115,7 @@ export class GameMode extends System<'game', Scene2D> {
 
     private restartGame(): void {
         this.currentCar = 'coupe'
+        this.nearest = null
         this.hasTicket = false
         this.ticketLeftOpen = false
         this.ticketRightOpen = false
@@ -1133,18 +1137,30 @@ export class GameMode extends System<'game', Scene2D> {
         this.ticketPunched = false
         this.cabTalkDone = false
         this.brakeStage = 0
+        this.regretChoice = ''
+        this.anotherTrainChoice = ''
         this.ticketNotes = []
+        this.cassetteActive = false
+        this.factoryActive = false
 
         this.player.setAge('young')
         this.hud.setPocket(false, false)
+        this.hud.setNearby('')
+        this.world.setBeacon(null)
         this.world.resetVisuals()
+
         const coupe = SCENES.coupe
-        this.player.place(coupe.centerX + coupe.spawnX, coupe.centerX + coupe.walkMinX, coupe.centerX + coupe.walkMaxX, 'E')
+        this.player.place(
+            coupe.centerX + coupe.spawnX,
+            coupe.centerX + coupe.walkMinX,
+            coupe.centerX + coupe.walkMaxX,
+            'E',
+        )
         this.view.shakeIntensity = 0
         this.view.clearFocus()
         this.view.snapToPlayer()
         this.applyCarHeader('coupe')
-        this.exitFirstPerson()
         this.start()
     }
+
 }
