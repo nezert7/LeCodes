@@ -1,9 +1,14 @@
-import { PLAYER } from './config'
+import { PLAYER, TRAIN } from './config'
 import { Controls } from './controls'
 import { Hud, type FactorySignals } from './hud'
 import { Player, PlayerView, evt } from './player'
-import { SCENES, type CarId, type HotspotDef } from './story/scenes'
+import { CAR_ORDER, SCENES, type CarId, type HotspotDef } from './story/scenes'
 import { TrainWorld } from './trainWorld'
+
+type WorldHotspot = HotspotDef & {
+    carId: CarId
+    worldX: number
+}
 
 export class GameMode extends System<'game', Scene2D> {
     static after = [PlayerView, TrainWorld]
@@ -16,7 +21,7 @@ export class GameMode extends System<'game', Scene2D> {
     private hud!: Hud
 
     private currentCar: CarId = 'coupe'
-    private nearest: HotspotDef | null = null
+    private nearest: WorldHotspot | null = null
 
     // Прогресс сюжета
     private hasTicket = false
@@ -73,6 +78,8 @@ export class GameMode extends System<'game', Scene2D> {
     }
 
     setup(): void {
+        this.world.buildTrain()
+
         const heroRig = new Node2D()
         const built = heroRig
             .aspect(Player, { scene: this.scene })
@@ -92,7 +99,10 @@ export class GameMode extends System<'game', Scene2D> {
         this.player.on('tapSpot', (worldX) => this.onTapWorld(worldX))
         this.player.on('arrivedAtAuto', (id) => this.interactById(id))
 
-        this.loadCar('coupe')
+        const coupe = SCENES.coupe
+        this.player.place(coupe.centerX + coupe.spawnX, coupe.centerX + coupe.walkMinX, coupe.centerX + coupe.walkMaxX, 'E')
+        this.view.snapToPlayer()
+        this.applyCarHeader('coupe')
     }
 
     start(): void {
@@ -102,7 +112,7 @@ export class GameMode extends System<'game', Scene2D> {
         this.hud.showDialog({
             badge: 'ПРОБУЖДЕНИЕ',
             speaker: '…',
-            text: 'Я просыпаюсь в пустом купе. За окном тянется холодный сумрак, мерно стучат колёса. На столике что-то лежит.',
+            text: 'Я просыпаюсь в пустом купе. За окном тянется ночь, мерно стучат колёса. На кровати и столике что-то лежит.',
             nextLabel: 'Встать с полки',
             onNext: () => this.exitFirstPerson(),
         })
@@ -121,6 +131,7 @@ export class GameMode extends System<'game', Scene2D> {
                 if (p >= 1) {
                     this.cassetteActive = false
                     this.cassetteDone = true
+                    this.updateWalkBounds()
                     this.addNote('Юность: мелодия на кассете и инициалы на запотевшем окне.')
                     evt('memory', 'cassette')
                     this.hud.showDialog({
@@ -155,23 +166,38 @@ export class GameMode extends System<'game', Scene2D> {
                 this.factorySigs.hint.value = 'Быстрее! Давление растёт — за всем не успеть…'
             }
 
-            // Выход: игрок убрал пальцы на 3.2 секунды ИЛИ полоска сил упала до нуля
             if (this.factoryIdleTime >= 3.2 || this.factorySigs.stamina.value <= 0) {
                 this.finishFactoryPanel()
             }
             return
         }
 
-        // 3. Поиск ближайшей интерактивной точки в 3-м лице
-        if (this.controls.blocked) return
-        const def = SCENES[this.currentCar]
+        // 3. Определяем текущий вагон по положению героя в бесшовном составе
         const px = this.player.node.x
-        let best: HotspotDef | null = null
+        const carIdx = Math.max(0, Math.min(CAR_ORDER.length - 1, Math.round(px / TRAIN.stepX)))
+        const detectedCar = CAR_ORDER[carIdx]
+
+        if (detectedCar !== this.currentCar) {
+            this.currentCar = detectedCar
+            this.world.setActiveCar(detectedCar)
+            this.applyCarHeader(detectedCar)
+            this.view.shakeIntensity = detectedCar === 'factory' && !this.factoryDone ? 0.32 : 0
+            evt('car', detectedCar)
+
+            if (detectedCar === 'vestibule' && !this.vestibuleAware) {
+                this.runVestibuleAwareness()
+                return
+            }
+        }
+
+        // 4. Поиск ближайшей интерактивной точки в 3-м лице
+        if (this.controls.blocked) return
+        let best: WorldHotspot | null = null
         let bestDist = Infinity
 
-        for (const h of def.hotspots) {
+        for (const h of this.getCarHotspots(this.currentCar)) {
             const r = h.radius ?? PLAYER.interactRadius
-            const d = Math.abs(h.x - px)
+            const d = Math.abs(h.worldX - px)
             if (d <= r && d < bestDist) {
                 best = h
                 bestDist = d
@@ -181,25 +207,55 @@ export class GameMode extends System<'game', Scene2D> {
         this.nearest = best
         if (best) {
             this.hud.setNearby(best.label)
-            this.world.setBeacon(best.x, 16)
+            this.world.setBeacon(best.worldX, 10)
         } else {
             this.hud.setNearby('')
             this.world.setBeacon(null)
         }
     }
 
-    private loadCar(carId: CarId): void {
-        this.currentCar = carId
-        const def = this.world.loadScene(carId, carId === 'corridor' ? this.diningUnlocked : this.ticketPunched)
+    private applyCarHeader(carId: CarId): void {
+        const def = SCENES[carId]
         this.hud.setSceneHeader(def.chapter, def.title, def.subtitle)
-        this.player.place(def.spawnX, def.walkMinX, def.walkMaxX, 'E')
-        this.view.clearFocus()
-        this.view.shakeIntensity = carId === 'factory' && !this.factoryDone ? 0.35 : 0
-        this.view.snapToPlayer()
-        evt('car', carId)
     }
 
-    private enterFirstPerson(focusX: number, focusY = 4): void {
+    private getCarHotspots(carId: CarId): WorldHotspot[] {
+        const def = SCENES[carId]
+        return def.hotspots.map((h) => ({ ...h, carId, worldX: def.centerX + h.x }))
+    }
+
+    private updateWalkBounds(): void {
+        const minX = this.vestibuleAware
+            ? SCENES.vestibule.centerX + SCENES.vestibule.walkMinX
+            : SCENES.coupe.centerX + SCENES.coupe.walkMinX
+
+        let maxX = SCENES.coupe.centerX + SCENES.coupe.walkMaxX
+        if (this.coupeDoorUnlocked) {
+            maxX = this.diningUnlocked
+                ? SCENES.dining.centerX + SCENES.dining.walkMaxX
+                : SCENES.corridor.centerX + 32 // Проводница преграждает проход до ответа «Да»
+        }
+        if (this.hasSoldier) {
+            maxX = SCENES.platzkart.centerX + SCENES.platzkart.walkMaxX
+        }
+        if (this.cassetteDone && this.guitarDone && this.photoDone) {
+            maxX = SCENES.factory.centerX + SCENES.factory.walkMaxX
+        }
+        if (this.factoryDone) {
+            maxX = this.ticketPunched
+                ? SCENES.cab.centerX + SCENES.cab.walkMaxX
+                : SCENES.vestibule.centerX + 30 // Проводница ждёт билет у двери кабины
+        }
+
+        this.player.setBounds(minX, maxX)
+    }
+
+    private walkIntoCar(carId: CarId): void {
+        const def = SCENES[carId]
+        this.player.walkTo(def.centerX + def.spawnX, null)
+    }
+
+    private enterFirstPerson(focusX: number, focusY = 2): void {
         this.controls.blocked = true
         this.controls.clearPending()
         this.player.stopWalk()
@@ -217,12 +273,11 @@ export class GameMode extends System<'game', Scene2D> {
     }
 
     private onTapWorld(worldX: number): void {
-        const def = SCENES[this.currentCar]
-        let tapped: HotspotDef | null = null
+        let tapped: WorldHotspot | null = null
         let bestD = Infinity
 
-        for (const h of def.hotspots) {
-            const d = Math.abs(h.x - worldX)
+        for (const h of this.getCarHotspots(this.currentCar)) {
+            const d = Math.abs(h.worldX - worldX)
             if (d <= 16 && d < bestD) {
                 bestD = d
                 tapped = h
@@ -230,11 +285,11 @@ export class GameMode extends System<'game', Scene2D> {
         }
 
         if (tapped) {
-            const dist = Math.abs(tapped.x - this.player.node.x)
+            const dist = Math.abs(tapped.worldX - this.player.node.x)
             if (dist <= (tapped.radius ?? PLAYER.interactRadius)) {
                 this.interactById(tapped.id)
             } else {
-                this.player.walkTo(tapped.x, tapped.id)
+                this.player.walkTo(tapped.worldX, tapped.id)
             }
         } else {
             this.player.walkTo(worldX, null)
@@ -255,7 +310,7 @@ export class GameMode extends System<'game', Scene2D> {
 
     private openPocket(): void {
         if (!this.hasTicket) {
-            toast('В карманах пусто. Проверь мятый билет на столике.')
+            toast('В карманах пусто. Проверь мятый билет на кровати.')
             return
         }
         this.controls.blocked = true
@@ -263,11 +318,19 @@ export class GameMode extends System<'game', Scene2D> {
         this.hud.showPocketModal(title, this.ticketNotes, this.hasSoldier, () => this.exitFirstPerson())
     }
 
+    private findWorldHotspot(id: string): WorldHotspot | null {
+        for (const carId of CAR_ORDER) {
+            for (const h of this.getCarHotspots(carId)) {
+                if (h.id === id) return h
+            }
+        }
+        return null
+    }
+
     private interactById(id: string): void {
-        const def = SCENES[this.currentCar]
-        const hs = def.hotspots.find((h) => h.id === id)
-        const fx = hs ? hs.x : this.player.node.x
-        const fy = hs?.focusY ?? 4
+        const hs = this.findWorldHotspot(id)
+        const fx = hs ? hs.worldX : this.player.node.x
+        const fy = hs?.focusY ?? 2
         evt('interact', id)
 
         // ==================== СЦЕНА 1: КУПЕ ====================
@@ -295,14 +358,14 @@ export class GameMode extends System<'game', Scene2D> {
                 this.hud.showDialog({
                     badge: '1-Е ЛИЦО · ДВЕРЬ КУПЕ',
                     speaker: 'Зеркало на двери',
-                    text: 'Стекло снова в тумане, но замок открыт. Выйти в коридор?',
+                    text: 'Стекло снова в тумане, но замок открыт. Пройти в коридор?',
                     choices: [
                         {
                             id: 'go-corridor',
-                            label: 'Выйти в коридор',
+                            label: 'Выйти в коридор →',
                             onPick: () => {
                                 this.exitFirstPerson()
-                                this.loadCar('corridor')
+                                this.walkIntoCar('corridor')
                             },
                         },
                         { id: 'stay', label: 'Остаться в купе', onPick: () => this.exitFirstPerson() },
@@ -328,7 +391,7 @@ export class GameMode extends System<'game', Scene2D> {
         }
 
         if (id === 'conductor_1') {
-            this.enterFirstPerson(fx + 6, 4)
+            this.enterFirstPerson(fx + 6, 0)
             if (this.diningUnlocked) {
                 this.hud.showDialog({
                     badge: '1-Е ЛИЦО · ПРОВОДНИЦА',
@@ -352,7 +415,7 @@ export class GameMode extends System<'game', Scene2D> {
                 })
                 return
             }
-            this.loadCar('dining')
+            this.walkIntoCar('dining')
             return
         }
 
@@ -382,7 +445,7 @@ export class GameMode extends System<'game', Scene2D> {
                 })
                 return
             }
-            this.loadCar('platzkart')
+            this.walkIntoCar('platzkart')
             return
         }
 
@@ -443,7 +506,7 @@ export class GameMode extends System<'game', Scene2D> {
                 })
                 return
             }
-            this.loadCar('factory')
+            this.walkIntoCar('factory')
             return
         }
 
@@ -472,8 +535,7 @@ export class GameMode extends System<'game', Scene2D> {
                 })
                 return
             }
-            this.loadCar('vestibule')
-            this.runVestibuleAwareness()
+            this.walkIntoCar('vestibule')
             return
         }
 
@@ -490,7 +552,7 @@ export class GameMode extends System<'game', Scene2D> {
         }
 
         if (id === 'conductor_5') {
-            this.enterFirstPerson(fx + 6, 4)
+            this.enterFirstPerson(fx + 6, 0)
             if (this.ticketPunched) {
                 this.hud.showDialog({
                     badge: '1-Е ЛИЦО · ПРОВОДНИЦА',
@@ -514,13 +576,13 @@ export class GameMode extends System<'game', Scene2D> {
                 })
                 return
             }
-            this.loadCar('cab')
+            this.walkIntoCar('cab')
             return
         }
 
         // ==================== СЦЕНА 6: КАБИНА МАШИНИСТА ====================
         if (id === 'young_self') {
-            this.enterFirstPerson(fx + 6, 4)
+            this.enterFirstPerson(fx + 6, 0)
             if (this.cabTalkDone) {
                 this.hud.showDialog({
                     badge: '1-Е ЛИЦО · КАБИНА',
@@ -564,6 +626,7 @@ export class GameMode extends System<'game', Scene2D> {
             },
             () => {
                 this.hasTicket = true
+                this.world.setTicketVisible(false)
                 this.hud.setPocket(true, this.hasSoldier)
                 this.addNote('Купе: мятый билет с обрывком «...ЕЧНАЯ».')
                 evt('ticket_unfolded')
@@ -604,6 +667,8 @@ export class GameMode extends System<'game', Scene2D> {
                 const cleared = this.mirrorWiped.filter(Boolean).length
                 if (cleared >= 6) {
                     this.coupeDoorUnlocked = true
+                    this.world.setMirrorClear(true)
+                    this.updateWalkBounds()
                     this.player.triggerOldGlitch(0.6)
                     this.openMirrorView(true)
                     setTimeout(() => {
@@ -614,10 +679,10 @@ export class GameMode extends System<'game', Scene2D> {
                             choices: [
                                 {
                                     id: 'exit-coupe',
-                                    label: 'Выйти в коридор',
+                                    label: 'Выйти в коридор →',
                                     onPick: () => {
                                         this.exitFirstPerson()
-                                        this.loadCar('corridor')
+                                        this.walkIntoCar('corridor')
                                     },
                                 },
                                 { id: 'stay', label: 'Оглядеться ещё', onPick: () => this.exitFirstPerson() },
@@ -632,7 +697,6 @@ export class GameMode extends System<'game', Scene2D> {
         )
     }
 
-    // Точный диалог Сцены 1 с Проводницей
     private runConductorScene1(conductorLine: string): void {
         this.hud.showDialog({
             badge: '1-Е ЛИЦО · ВИД СНИЗУ ВВЕРХ',
@@ -680,14 +744,18 @@ export class GameMode extends System<'game', Scene2D> {
                             nextLabel: 'Дальше',
                             onNext: () => {
                                 this.diningUnlocked = true
-                                this.world.moveConductorAside()
+                                this.world.moveConductorAside('corridor')
+                                this.updateWalkBounds()
                                 evt('dining_unlocked')
                                 this.hud.showDialog({
                                     badge: 'ПРОВОДНИЦА ОТСТУПАЕТ В СТОРОНУ',
                                     speaker: 'Проводница',
                                     text: '(уголки губ чуть приподнимаются) Проходите. Ваш столик уже накрыт.',
-                                    nextLabel: 'Идти к вагону-ресторану',
-                                    onNext: () => this.exitFirstPerson(),
+                                    nextLabel: 'Пройти в вагон-ресторан →',
+                                    onNext: () => {
+                                        this.exitFirstPerson()
+                                        this.walkIntoCar('dining')
+                                    },
                                 })
                             },
                         })
@@ -727,6 +795,7 @@ export class GameMode extends System<'game', Scene2D> {
             () => {
                 this.hasSoldier = true
                 this.hud.setPocket(this.hasTicket, true)
+                this.updateWalkBounds()
                 this.addNote(`Детство: ${this.chosenDish ?? 'обед'} и оловянный солдатик.`)
                 evt('soldier_taken')
                 this.exitFirstPerson()
@@ -744,6 +813,7 @@ export class GameMode extends System<'game', Scene2D> {
             },
             () => {
                 this.guitarDone = true
+                this.updateWalkBounds()
                 this.addNote('Юность: чисто настроенная гитара.')
                 evt('memory', 'guitar')
                 this.exitFirstPerson()
@@ -761,6 +831,7 @@ export class GameMode extends System<'game', Scene2D> {
             },
             () => {
                 this.photoDone = true
+                this.updateWalkBounds()
                 this.addNote('Юность: сложенный снимок друзей со стёртыми лицами.')
                 evt('memory', 'photo')
                 this.exitFirstPerson()
@@ -805,21 +876,25 @@ export class GameMode extends System<'game', Scene2D> {
         this.factoryActive = false
         this.factoryDone = true
         this.view.shakeIntensity = 0
+        this.updateWalkBounds()
         this.addNote('Завод: машина затихла, стоило отпустить руки.')
         evt('factory_done')
         this.hud.showDialog({
             badge: '1-Е ЛИЦО · ТИШИНА',
             speaker: 'Паровая машина',
             text: 'Пшшшш… Давление падает. Поршни замирают сами по себе. Тебе больше не нужно держать эту смену.',
-            nextLabel: 'Идти к двери в тамбур',
-            onNext: () => this.exitFirstPerson(),
+            nextLabel: 'Идти в тихий тамбур →',
+            onNext: () => {
+                this.exitFirstPerson()
+                this.walkIntoCar('vestibule')
+            },
         })
     }
 
-    // СЦЕНА 5: Автоматическая сцена осознания (старые руки → чистое зеркало → смена спрайта на hero_old_walk.png)
     private runVestibuleAwareness(): void {
         if (this.vestibuleAware) return
-        this.enterFirstPerson(-24, 4)
+        const mirrorWorldX = SCENES.vestibule.centerX - 24
+        this.enterFirstPerson(mirrorWorldX, 0)
         this.hud.showDialog({
             badge: '1-Е ЛИЦО · ТИХИЙ ТАМБУР',
             speaker: 'Руки',
@@ -828,6 +903,7 @@ export class GameMode extends System<'game', Scene2D> {
             onNext: () => {
                 this.vestibuleAware = true
                 this.player.setAge('old')
+                this.updateWalkBounds()
                 this.addNote('Тамбур: отражение старика. На билете проступило «ДОМОЙ».')
                 this.hud.showDialog({
                     badge: '1-Е ЛИЦО · ЧИСТОЕ ЗЕРКАЛО',
@@ -840,7 +916,6 @@ export class GameMode extends System<'game', Scene2D> {
         })
     }
 
-    // Точный диалог Сцены 5 с Проводницей
     private runConductorScene5(): void {
         this.hud.showDialog({
             badge: '1-Е ЛИЦО · ЛИЦО МЯГКО ОСВЕЩЕНО',
@@ -872,7 +947,8 @@ export class GameMode extends System<'game', Scene2D> {
             this.ticketPunched,
             () => {
                 this.ticketPunched = true
-                this.world.moveConductorAside()
+                this.world.moveConductorAside('vestibule')
+                this.updateWalkBounds()
                 evt('ticket_punched')
                 this.openTicketPunchView()
             },
@@ -893,8 +969,11 @@ export class GameMode extends System<'game', Scene2D> {
                                     badge: '1-Е ЛИЦО · ПРОВОДНИЦА',
                                     speaker: 'Проводница',
                                     text: 'Тот, кто вёл этот поезд с самого начала. Проходите.',
-                                    nextLabel: 'Открыть дверь в кабину',
-                                    onNext: () => this.exitFirstPerson(),
+                                    nextLabel: 'Войти в кабину машиниста →',
+                                    onNext: () => {
+                                        this.exitFirstPerson()
+                                        this.walkIntoCar('cab')
+                                    },
                                 })
                             },
                         })
@@ -904,7 +983,6 @@ export class GameMode extends System<'game', Scene2D> {
         )
     }
 
-    // Точный диалог Сцены 6 с Молодым ГГ
     private runCabDialogue(): void {
         this.hud.showDialog({
             badge: '1-Е ЛИЦО · КАБИНА МАШИНИСТА',
@@ -1033,6 +1111,7 @@ export class GameMode extends System<'game', Scene2D> {
     }
 
     private restartGame(): void {
+        this.currentCar = 'coupe'
         this.hasTicket = false
         this.ticketLeftOpen = false
         this.ticketRightOpen = false
@@ -1055,11 +1134,16 @@ export class GameMode extends System<'game', Scene2D> {
         this.cabTalkDone = false
         this.brakeStage = 0
         this.ticketNotes = []
-        this.world.speedFactor = 1
 
         this.player.setAge('young')
         this.hud.setPocket(false, false)
-        this.loadCar('coupe')
+        this.world.resetVisuals()
+        const coupe = SCENES.coupe
+        this.player.place(coupe.centerX + coupe.spawnX, coupe.centerX + coupe.walkMinX, coupe.centerX + coupe.walkMaxX, 'E')
+        this.view.shakeIntensity = 0
+        this.view.clearFocus()
+        this.view.snapToPlayer()
+        this.applyCarHeader('coupe')
         this.exitFirstPerson()
         this.start()
     }

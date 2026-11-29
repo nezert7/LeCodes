@@ -1,23 +1,26 @@
 export const CAMERA = {
-    zoomThirdPerson: 3.6,   // Вид сбоку в разрезе: виден интерьер, окна и мост
-    zoomFirstPerson: 6.2,   // Плавный наезд при переходе в 1-е лицо
+    zoomThirdPerson: 2.55,  // Полный кадр train_wide 320×180: небо, поезд и арки виадука
+    zoomFirstPerson: 4.1,   // Плавный наезд камеры при переходе в 1-е лицо
     zoomLerp: 6.5,          // Скорость плавного зума, 1/с
-    followLerp: 7.5,        // Плавность следования камеры по X/Y, 1/с
-    offsetY: 8,             // Смещение камеры чуть выше пола вагона
+    followLerp: 7.0,        // Плавность следования камеры за героем, 1/с
+    offsetY: 0,             // Вертикальный центр холста 320×180
 } as const
 
 export const PLAYER = {
-    speed: 58,              // world units/s — бодрый шаг вдоль вагона
-    interactRadius: 24,     // world units — зона срабатывания точки интереса
+    speed: 54,              // world units/s — шаг по вагону
+    interactRadius: 22,     // world units — зона срабатывания точки интереса
     tapStopRadius: 3,       // world units — точность остановки при тапе по полу
-    floorY: -12,            // Y пола внутри вагона (ноги персонажа)
+    floorY: -20,            // Линия красного коврика внутри 176×83 вагона
 } as const
 
 export const TRAIN = {
-    clackPeriod: 1.15,      // с — ритм парного стука колёс «тук-тук»
+    carWidth: 176,          // Точная ширина слоёв вагона
+    carHeight: 83,          // Точная высота слоёв вагона
+    carCenterY: 3.5,        // Вертикальный центр вагона на холсте 320×180
+    couplerGap: 12,         // Ширина межвагонной сцепки-гармошки
+    stepX: 188,             // Шаг между центрами соседних вагонов (176 + 12)
+    clackPeriod: 1.15,      // с — ритм парного стука колёс «clack-clack»
     clackAmp: 0.45,         // world units — лёгкий толчок вагона на стыке
-    treeSpeed: 78,          // world units/s — скорость пролёта деревьев за окнами
-    railSpeed: 170,         // world units/s — скорость шпал под мостом
 } as const
 
 export const UI = {

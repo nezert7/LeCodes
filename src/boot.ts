@@ -1,3 +1,4 @@
+import { preloadArt } from './art'
 import { UI } from './config'
 import { Controls } from './controls'
 import { GameMode } from './game'
@@ -7,10 +8,10 @@ import { preloadSprites } from './sprites'
 import { TrainWorld } from './trainWorld'
 
 export async function boot(): Promise<void> {
-    await preloadSprites()
+    await Promise.all([preloadSprites(), preloadArt()])
 
     const scene = new Scene2D({
-        background: '#091224',
+        background: '#09111f',
         filter: 'nearest',
         ySort: false,
     })

@@ -18,8 +18,8 @@ export class Player extends Aspect<'player', Node2D, PlayerEvents> {
     static after = [Controls]
     scene!: Scene2D
 
-    minX = -52
-    maxX = 52
+    minX = -64
+    maxX = 62
     age: HeroAge = 'young'
 
     private controls!: Controls
@@ -56,6 +56,11 @@ export class Player extends Aspect<'player', Node2D, PlayerEvents> {
         this.glitchTimer = seconds
         this.youngSprite.visible = false
         this.oldSprite.visible = true
+    }
+
+    setBounds(minX: number, maxX: number): void {
+        this.minX = minX
+        this.maxX = maxX
     }
 
     place(x: number, minX: number, maxX: number, facing: 'E' | 'W' = 'E'): void {
@@ -150,7 +155,7 @@ export class PlayerView extends Aspect<'playerView', Node2D> {
 
     snapToPlayer(): void {
         this.scene.camera.zoom = CAMERA.zoomThirdPerson
-        this.scene.camera.position = [this.node.x, PLAYER.floorY + CAMERA.offsetY]
+        this.scene.camera.position = [this.node.x, CAMERA.offsetY]
     }
 
     update(dt: number): void {
@@ -159,7 +164,7 @@ export class PlayerView extends Aspect<'playerView', Node2D> {
         const cur = cam.position
 
         const targetX = this.focusPoint ? this.focusPoint.x : this.node.x
-        const targetY = this.focusPoint ? this.focusPoint.y : PLAYER.floorY + CAMERA.offsetY
+        const targetY = this.focusPoint ? this.focusPoint.y : CAMERA.offsetY
         const targetZoom = this.focusPoint ? this.focusPoint.zoom : CAMERA.zoomThirdPerson
 
         const posT = Math.min(1, CAMERA.followLerp * dt)

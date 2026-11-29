@@ -1,11 +1,12 @@
+import { ART, mirrorFogSheet, wheelsSheet, type MoodId } from './art'
 import { PLAYER, TRAIN } from './config'
+import { PlayerView } from './player'
 import { conductorSheet, heroYoungSheet } from './sprites'
-import { SCENES, type CarId, type CarSceneDef } from './story/scenes'
+import { CAR_ORDER, SCENES, type CarId } from './story/scenes'
 
-type ScrollSprite = {
-    node: Node2D
-    minX: number
-    maxX: number
+type ParallaxLayer = {
+    nodes: Sprite[]
+    offset: number
     speed: number
 }
 
@@ -15,41 +16,50 @@ type SteamPuff = {
     phase: number
 }
 
-function parseColorAlpha(hex: string): { rgb: string; alpha: number } {
-    if (hex.startsWith('#') && hex.length === 9) {
-        const rgb = hex.slice(0, 7)
-        const alpha = parseInt(hex.slice(7, 9), 16) / 255
-        return { rgb, alpha }
-    }
-    return { rgb: hex, alpha: 1 }
-}
+const PARALLAX_SPEEDS = [
+    0,    // 0_sky (статичное небо с солнцем/луной следует за камерой)
+    5,    // 1_clouds
+    10,   // 2_mountains_far
+    20,   // 3_mountains_mid
+    26,   // 4_fog_back
+    36,   // 5_mountains_near
+    44,   // 6_fog_front
+    72,   // 7_forest
+    125,  // 8_viaduct (виадук и шпалы — полная скорость состава)
+]
+
+const BG_TILE_W = 640
 
 export class TrainWorld extends System<'trainWorld', Scene2D> {
-    currentScene: CarSceneDef = SCENES.coupe
-    speedFactor = 1         // 1 = полный ход; плавно падает до 0 при торможении в Сцене 6
+    static after = [PlayerView]
+
+    speedFactor = 1
 
     private worldRoot: Node2D | null = null
     private carContainer: Node2D | null = null
-    private scrollers: ScrollSprite[] = []
-    private wheelSpokes: Sprite[] = []
+    private topBar: Sprite | null = null
+    private bottomBar: Sprite | null = null
+
+    private moodGroups = {} as Record<MoodId, Node2D>
+    private moodLayers = {} as Record<MoodId, ParallaxLayer[]>
+    private activeMood: MoodId = 'night'
+
+    private dimOverlays = {} as Record<CarId, Sprite>
+    private wheelAnims: Array<Sprite & { anim: SpriteAnimation }> = []
+    private ticketSprite: Sprite | null = null
+    private mirrorSprite: (Sprite & { anim: SpriteAnimation }) | null = null
+    private conductors: Partial<Record<CarId, { sprite: Sprite & { anim: SpriteAnimation }; homeX: number }>> = {}
     private blinkSprites: Sprite[] = []
     private steamPuffs: SteamPuff[] = []
-    private conductorSprite: (Sprite & { anim: SpriteAnimation }) | null = null
     private beacon: Sprite | null = null
     private elapsed = 0
 
-    loadScene(carId: CarId, conductorMovedAside = false): CarSceneDef {
-        this.clear()
-
-        const def = SCENES[carId]
-        this.currentScene = def
-        this.scene.background = def.skyBands[0]
-
+    buildTrain(): void {
         const root = new Node2D()
-        const car = new Node2D()
+        const trainRoot = new Node2D()
         this.worldRoot = root
-        this.carContainer = car
-        root.add(car)
+        this.carContainer = trainRoot
+        root.add(trainRoot)
 
         const addRect = (
             parent: Node2D,
@@ -61,235 +71,296 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
             priority: number,
             z: number,
             anchor: [number, number] = [0.5, 0.5],
-            opacityOverride?: number,
+            opacity = 1,
         ): Sprite => {
-            const { rgb, alpha } = parseColorAlpha(color)
-            const sp = new Sprite({ size: [w, h], color: rgb, position: [x, y], anchor, renderPriority: priority })
+            const sp = new Sprite({ size: [w, h], color, position: [x, y], anchor, renderPriority: priority })
             sp.z = z
-            const finalOpacity = opacityOverride ?? alpha
-            if (finalOpacity < 1) sp.opacity = finalOpacity
+            if (opacity < 1) sp.opacity = opacity
             parent.add(sp)
             return sp
         }
 
-        // Колёсная тележка из двух круглых пиксель-колёс (вращается только спица вокруг своего центра)
-        const addBogie = (cx: number): void => {
-            addRect(car, 22, 4, cx, -19.5, '#141822', 2, 0.5)
-            for (const offset of [-7, 7]) {
-                const wx = cx + offset
-                const wy = -21
-                addRect(car, 9, 5, wx, wy, '#0c0d12', 2, 1)
-                addRect(car, 5, 9, wx, wy, '#0c0d12', 2, 1)
-                addRect(car, 7, 7, wx, wy, '#0c0d12', 2, 1)
-                addRect(car, 5, 5, wx, wy, '#4c5261', 2, 2)
-                const spoke = addRect(car, 6, 1.5, wx, wy, '#8e98ad', 2, 3)
-                this.wheelSpokes.push(spoke)
-            }
+        const addTex = (
+            parent: Node2D,
+            texture: Texture2D,
+            x: number,
+            y: number,
+            priority: number,
+            z: number,
+            opacity = 1,
+        ): Sprite => {
+            const sp = new Sprite({ texture, position: [x, y], anchor: [0.5, 0.5], renderPriority: priority })
+            sp.z = z
+            if (opacity < 1) sp.opacity = opacity
+            parent.add(sp)
+            return sp
         }
 
-        // 1. Многослойное небо
-        const skyW = 620
-        addRect(root, skyW, 100, 0, 86, def.skyBands[0], 0, -10)
-        addRect(root, skyW, 46, 0, 26, def.skyBands[1], 0, -9)
-        addRect(root, skyW, 38, 0, -4, def.skyBands[2], 0, -8)
-        addRect(root, skyW, 140, 0, -86, def.skyBands[3], 0, -7)
+        // 1. Защитные верхняя и нижняя полосы (следуют за камерой, чтобы на высоких экранах не было пустот)
+        this.topBar = addRect(root, 1400, 120, 0, 148, SCENES.coupe.bgTopColor, 0, -20)
+        this.bottomBar = addRect(root, 1400, 120, 0, -148, SCENES.coupe.bgBottomColor, 0, -20)
 
-        // 2. Дальний параллакс (холмы)
-        for (let i = 0; i < 8; i++) {
-            const hill = addRect(root, 72 + (i % 3) * 20, 34 + (i % 3) * 10, -240 + i * 74, -18, def.treeColor, 0, -6, [0.5, 1], 0.45)
-            this.scrollers.push({ node: hill, minX: -280, maxX: 280, speed: TRAIN.treeSpeed * 0.35 })
-        }
+        // 2. Все 4 настроения 9-слойного параллакса (переключаются мгновенно без пересборки узлов)
+        const moodKeys: MoodId[] = ['night', 'sunset', 'dusk', 'white']
+        for (const m of moodKeys) {
+            const group = new Node2D()
+            group.visible = m === this.activeMood
+            const layers: ParallaxLayer[] = []
 
-        // 3. Средний параллакс: деревья за окнами
-        for (let i = 0; i < 11; i++) {
-            const tree = new Node2D()
-            tree.position = [-260 + i * 52, -18]
-            const h = 38 + (i % 3) * 10
-            const crownW = 18 + (i % 2) * 8
-            addRect(tree, 4, h * 0.55, 0, 0, def.poleColor, 0, -5, [0.5, 1])
-            addRect(tree, crownW, h * 0.6, 0, h * 0.35, def.treeColor, 0, -4.5, [0.5, 1])
-            root.add(tree)
-            this.scrollers.push({ node: tree, minX: -280, maxX: 280, speed: TRAIN.treeSpeed * 0.85 })
-        }
-
-        // 4. Ближний параллакс: телеграфные столбы
-        for (let i = 0; i < 6; i++) {
-            const pole = new Node2D()
-            pole.position = [-250 + i * 96, -24]
-            addRect(pole, 3, 66, 0, 0, def.poleColor, 0, -3.5, [0.5, 1])
-            addRect(pole, 12, 2, 0, 56, def.poleColor, 0, -3.5, [0.5, 0.5])
-            root.add(pole)
-            this.scrollers.push({ node: pole, minX: -280, maxX: 280, speed: TRAIN.treeSpeed * 1.45 })
-        }
-
-        // 5. Железнодорожный мост, движущиеся опоры и шпалы
-        addRect(root, skyW, 5, 0, -25, def.bridgeColor, 1, -3)
-        addRect(root, skyW, 4, 0, -33, def.bridgeColor, 1, -3)
-
-        for (let i = 0; i < 9; i++) {
-            const pillar = addRect(root, 10, 96, -260 + i * 68, -28, def.bridgeColor, 1, -4, [0.5, 0])
-            this.scrollers.push({ node: pillar, minX: -280, maxX: 280, speed: TRAIN.railSpeed })
-        }
-
-        for (let i = 0; i < 22; i++) {
-            const tie = addRect(root, 6, 3, -260 + i * 25, -23, def.shellColor, 1, -2)
-            this.scrollers.push({ node: tie, minX: -270, maxX: 270, speed: TRAIN.railSpeed })
-        }
-
-        // 6. Соседние вагоны, сцепки и их колёсные тележки
-        const halfW = def.width / 2
-        if (def.showAdjacentLeft) {
-            addRect(car, 14, 4, -halfW - 7, -14, '#090a0f', 2, -2)
-            addRect(car, 72, 46, -halfW - 48, 5, def.shellColor, 2, -1)
-            addRect(car, 22, 16, -halfW - 34, 8, def.skyBands[2], 2, 0)
-            addBogie(-halfW - 28)
-            addBogie(-halfW - 66)
-        }
-        if (def.showAdjacentRight) {
-            addRect(car, 14, 4, halfW + 7, -14, '#090a0f', 2, -2)
-            addRect(car, 72, 46, halfW + 48, 5, def.shellColor, 2, -1)
-            addRect(car, 22, 16, halfW + 34, 8, def.skyBands[2], 2, 0)
-            addBogie(halfW + 28)
-            addBogie(halfW + 66)
-        }
-
-        // 7. Корпус текущего вагона и его тележки
-        addRect(car, def.width + 8, 7, 0, 26, def.shellColor, 3, 2)
-        addRect(car, def.width - 6, 3, 0, 30, def.shellColor, 3, 2)
-        addRect(car, def.width + 8, 8, 0, -16, def.shellColor, 3, 2)
-        addRect(car, 6, 46, -halfW - 2, 5, def.shellColor, 3, 3)
-        addRect(car, 6, 46, halfW + 2, 5, def.shellColor, 3, 3)
-
-        addBogie(-halfW + 24)
-        addBogie(halfW - 24)
-
-        // 8. Задняя стена вагона (с вырезами под окна)
-        addRect(car, def.width, 10, 0, 20, def.wallColor, 2, -2)
-        addRect(car, def.width, 14, 0, -5, def.wallPanelColor, 2, -2)
-        addRect(car, def.width, 4, 0, PLAYER.floorY - 1, def.floorColor, 3, 1)
-        addRect(car, def.width - 12, 2, 0, PLAYER.floorY, def.carpetColor, 3, 2)
-
-        const sortedWins = [...def.windows].sort((a, b) => a.x - b.x)
-        let cursorX = -halfW
-        for (const win of sortedWins) {
-            const winL = win.x - win.w / 2
-            const winR = win.x + win.w / 2
-            if (winL > cursorX) {
-                const segW = winL - cursorX
-                addRect(car, segW, 24, cursorX + segW / 2, 9, def.wallColor, 2, -2)
-            }
-            addRect(car, win.w + 2, 2, win.x, 16, def.shellColor, 2, -1)
-            addRect(car, win.w + 2, 2, win.x, 0, def.shellColor, 2, -1)
-            addRect(car, 2, win.h, winL, 8, def.shellColor, 2, -1)
-            addRect(car, 2, win.h, winR, 8, def.shellColor, 2, -1)
-            cursorX = winR
-        }
-        if (cursorX < halfW) {
-            const segW = halfW - cursorX
-            addRect(car, segW, 24, cursorX + segW / 2, 9, def.wallColor, 2, -2)
-        }
-
-        // 9. Силуэты пассажиров за столиками
-        if (def.silhouettesX) {
-            for (const sx of def.silhouettesX) {
-                addRect(car, 8, 12, sx, -12, '#140c0a', 3, 0, [0.5, 1])
-                addRect(car, 6, 6, sx, 0, '#140c0a', 3, 0, [0.5, 1])
-            }
-        }
-
-        // 10. Интерьер и двери
-        for (const p of def.props) {
-            addRect(car, p.w, p.h, p.x, p.y, p.color, 3, p.z ?? 1, [0.5, 1])
-        }
-
-        // 11. Лампы и мягкий полупрозрачный свет за спиной персонажей
-        for (const l of def.lamps) {
-            addRect(car, 6, 2, l.x, l.y, l.color, 3, 4)
-            const { rgb, alpha } = parseColorAlpha(l.glowColor)
-            const baseAlpha = alpha < 1 ? alpha : 0.14
-            const inner = addRect(car, l.glowSize * 0.55, l.glowSize * 0.45, l.x, l.y - 6, rgb, 3, 0.4, [0.5, 0.5], baseAlpha)
-            const outer = addRect(car, l.glowSize, l.glowSize * 0.72, l.x, l.y - 9, rgb, 3, 0.2, [0.5, 0.5], baseAlpha * 0.5)
-            if (l.blink) {
-                this.blinkSprites.push(inner, outer)
-            }
-        }
-
-        // 12. Клубы пара (Сцена 4)
-        if (def.steamX) {
-            def.steamX.forEach((sx, idx) => {
-                const puff = addRect(car, 10, 8, sx, -6, '#d9e0e840', 5, 2)
-                this.steamPuffs.push({ sprite: puff, baseY: -6, phase: idx * 1.4 })
+            ART.moods[m].layers.forEach((tex, idx) => {
+                const speed = PARALLAX_SPEEDS[idx] ?? 0
+                const priority = idx <= 7 ? 0 : 1
+                const z = -10 + idx
+                const nodes: Sprite[] = []
+                for (let t = -1; t <= 1; t++) {
+                    nodes.push(addTex(group, tex, t * BG_TILE_W, 0, priority, z))
+                }
+                layers.push({ nodes, offset: 0, speed })
             })
+
+            root.add(group)
+            this.moodGroups[m] = group
+            this.moodLayers[m] = layers
         }
 
-        // 13. NPC (Проводница / Молодой ГГ)
-        for (const npc of def.npcs) {
-            if (npc.kind === 'conductor') {
-                const cx = conductorMovedAside ? npc.x - 14 : npc.x
-                const sp = conductorSheet.make('conductor', {
-                    clip: 'idle',
-                    direction: conductorMovedAside ? 'S' : npc.direction,
-                    position: [cx, PLAYER.floorY],
-                })
-                sp.renderPriority = 4
-                sp.z = 3
-                this.conductorSprite = sp
-                car.add(sp)
-            } else {
-                const sp = heroYoungSheet.make('hero', {
-                    clip: 'idle',
-                    direction: npc.direction,
-                    position: [npc.x, PLAYER.floorY],
-                })
-                sp.renderPriority = 4
-                sp.z = 3
-                car.add(sp)
+        const carY = TRAIN.carCenterY
+        const carW = TRAIN.carWidth
+        const gap = TRAIN.couplerGap
+
+        // Сцепка-гармошка между двумя соседними вагонами
+        const addCoupler = (cx: number): void => {
+            addRect(trainRoot, gap, 62, cx, carY - 2, '#1c1f29', 2, -2)
+            addRect(trainRoot, gap - 2, 58, cx, carY - 2, '#2d3242', 2, -1.8)
+            addRect(trainRoot, 2, 58, cx - 2, carY - 2, '#141720', 2, -1.6)
+            addRect(trainRoot, 2, 58, cx + 2, carY - 2, '#141720', 2, -1.6)
+            addRect(trainRoot, gap + 4, 4, cx, carY - 31, '#e8c456', 2, -1.5)
+            addRect(trainRoot, gap + 4, 2, cx, carY - 33, '#141720', 2, -1.4)
+        }
+
+        // 3. Два декоративных хвостовых вагона слева от Купе (поезд уходит за край экрана)
+        for (const idx of [-1, -2]) {
+            const cx = idx * TRAIN.stepX
+            addCoupler(cx + carW / 2 + gap / 2)
+            addTex(trainRoot, ART.car.shell, cx, carY, 2, 0)
+            addTex(trainRoot, ART.car.furniture, cx, carY, 2, 0.5)
+            const w = wheelsSheet.make('wheels', { position: [cx, carY], clip: 'roll', renderPriority: 2, z: 1 })
+            trainRoot.add(w)
+            this.wheelAnims.push(w)
+            addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 2, 2, [0.5, 0.5], 0.42)
+        }
+
+        // 4. Все 7 сюжетных вагонов в единой сцепке вдоль оси X
+        CAR_ORDER.forEach((carId, index) => {
+            const def = SCENES[carId]
+            const cx = def.centerX
+
+            if (index > 0) {
+                addCoupler(cx - carW / 2 - gap / 2)
             }
-        }
 
-        // 14. Маркер-ромб над ближайшим активным объектом
-        this.beacon = addRect(car, 4, 4, 0, 14, '#ffd166', 6, 5, [0.5, 0.5], 0.9)
+            if (carId === 'dining') {
+                addTex(trainRoot, ART.car.dining, cx, carY, 3, 0)
+            } else {
+                addTex(trainRoot, ART.car.shell, cx, carY, 3, 0)
+                if (carId === 'coupe') {
+                    addTex(trainRoot, ART.car.furniture, cx, carY, 3, 1)
+                    addTex(trainRoot, ART.car.tea, cx, carY, 3, 2)
+                    addTex(trainRoot, ART.car.newspaper, cx, carY, 3, 2)
+                    this.ticketSprite = addTex(trainRoot, ART.car.ticket, cx, carY, 3, 2)
+
+                    const fog = mirrorFogSheet.make('fog', {
+                        position: [cx, carY],
+                        clip: 'shimmer',
+                        renderPriority: 3,
+                        z: 2.5,
+                    })
+                    trainRoot.add(fog)
+                    this.mirrorSprite = fog
+                }
+            }
+
+            // Анимированные колёса каждого вагона
+            const wheels = wheelsSheet.make('wheels', {
+                position: [cx, carY],
+                clip: 'roll',
+                renderPriority: 3,
+                z: 3,
+            })
+            trainRoot.add(wheels)
+            this.wheelAnims.push(wheels)
+
+            // Цветовая тонировка атмосферы вагона
+            if (def.tintColor && def.tintOpacity) {
+                addRect(trainRoot, carW - 14, 58, cx, carY + 5, def.tintColor, 3, 0.6, [0.5, 0.5], def.tintOpacity)
+            }
+
+            // Сюжетные детали интерьера
+            for (const p of def.extraProps) {
+                addRect(trainRoot, p.w, p.h, cx + p.x, p.y, p.color, 3, p.z ?? 1.5, [0.5, 1])
+            }
+
+            // Мигающий красный аварийный свет и клубы пара (Сцена 4: Завод)
+            if (def.redBlinkLampsX) {
+                for (const lx of def.redBlinkLampsX) {
+                    addRect(trainRoot, 6, 3, cx + lx, 22, '#ff4d4d', 3, 3)
+                    const glow = addRect(trainRoot, 42, 30, cx + lx, 10, '#ff2626', 3, 2.5, [0.5, 0.5], 0.24)
+                    this.blinkSprites.push(glow)
+                }
+            }
+
+            if (def.steamX) {
+                def.steamX.forEach((sx, idx) => {
+                    const puff = addRect(trainRoot, 12, 9, cx + sx, -12, '#dde4ed', 5, 2, [0.5, 0.5], 0.28)
+                    this.steamPuffs.push({ sprite: puff, baseY: -12, phase: idx * 1.3 })
+                })
+            }
+
+            // Свет лобового стекла и прожектора в финальной кабине (Сцена 6)
+            if (def.isCab) {
+                addRect(trainRoot, 20, 44, cx + carW / 2 + 8, carY + 4, '#ffffff', 5, 2, [0.5, 0.5], 0.55)
+                addRect(trainRoot, 150, 64, cx + carW / 2 + 82, carY + 4, '#ffffff', 5, 1.5, [0.5, 0.5], 0.28)
+            }
+
+            // NPC внутри вагона
+            for (const npc of def.npcs) {
+                const wx = cx + npc.x
+                if (npc.kind === 'conductor') {
+                    const sp = conductorSheet.make('conductor', {
+                        clip: 'idle',
+                        direction: npc.direction,
+                        position: [wx, PLAYER.floorY],
+                        renderPriority: 4,
+                        z: 3,
+                    })
+                    trainRoot.add(sp)
+                    this.conductors[carId] = { sprite: sp, homeX: wx }
+                } else {
+                    const sp = heroYoungSheet.make('hero', {
+                        clip: 'idle',
+                        direction: npc.direction,
+                        position: [wx, PLAYER.floorY],
+                        renderPriority: 4,
+                        z: 3,
+                    })
+                    trainRoot.add(sp)
+                }
+            }
+
+            // Лёгкое затемнение неактивных соседних вагонов (снимается, как только герой входит внутрь)
+            const dim = addRect(trainRoot, carW, TRAIN.carHeight - 10, cx, carY + 3, '#0b0e18', 4, 7, [0.5, 0.5], 0.36)
+            dim.visible = carId !== 'coupe'
+            this.dimOverlays[carId] = dim
+        })
+
+        // 5. Золотой маркер-ромб над ближайшим интерактивным объектом
+        this.beacon = addRect(trainRoot, 4, 4, 0, 10, '#ffd166', 6, 5, [0.5, 0.5], 0.92)
         this.beacon.rotation = 45
         this.beacon.visible = false
 
         this.scene.add(root)
-        return def
+        this.setActiveCar('coupe')
     }
 
-    moveConductorAside(): void {
-        if (!this.conductorSprite) return
-        this.conductorSprite.x -= 14
-        this.conductorSprite.anim.play('idle', 'S')
+    setActiveCar(carId: CarId): void {
+        const def = SCENES[carId]
+        this.activeMood = def.mood
+        this.scene.background = def.bgTopColor
+
+        if (this.topBar) this.topBar.color = def.bgTopColor
+        if (this.bottomBar) this.bottomBar.color = def.bgBottomColor
+
+        const moodKeys: MoodId[] = ['night', 'sunset', 'dusk', 'white']
+        for (const m of moodKeys) {
+            if (this.moodGroups[m]) {
+                this.moodGroups[m].visible = m === this.activeMood
+            }
+        }
+
+        for (const id of CAR_ORDER) {
+            if (this.dimOverlays[id]) {
+                this.dimOverlays[id].visible = id !== carId
+            }
+        }
     }
 
-    setBeacon(x: number | null, y = 14): void {
+    setTicketVisible(visible: boolean): void {
+        if (this.ticketSprite) this.ticketSprite.visible = visible
+    }
+
+    setMirrorClear(clear: boolean): void {
+        if (!this.mirrorSprite) return
+        this.mirrorSprite.anim.play(clear ? 'clear' : 'shimmer')
+    }
+
+    moveConductorAside(carId: CarId): void {
+        const c = this.conductors[carId]
+        if (!c) return
+        c.sprite.x = c.homeX - 18
+        c.sprite.anim.play('idle', 'S')
+    }
+
+    resetVisuals(): void {
+        this.speedFactor = 1
+        this.setTicketVisible(true)
+        this.setMirrorClear(false)
+        for (const carId of ['corridor', 'vestibule'] as CarId[]) {
+            const c = this.conductors[carId]
+            if (c) {
+                c.sprite.x = c.homeX
+                c.sprite.anim.play('idle', 'W')
+            }
+        }
+        this.setActiveCar('coupe')
+    }
+
+    setBeacon(worldX: number | null, y = 10): void {
         if (!this.beacon) return
-        if (x === null) {
+        if (worldX === null) {
             this.beacon.visible = false
             return
         }
         this.beacon.visible = true
-        this.beacon.position = [x, y]
+        this.beacon.position = [worldX, y]
     }
 
     update(dt: number): void {
         this.elapsed += dt
         const sf = Math.max(0, this.speedFactor)
+        const camX = this.scene.camera.position.x
 
-        if (sf > 0.001) {
-            for (const s of this.scrollers) {
-                s.node.x -= s.speed * sf * dt
-                if (s.node.x < s.minX) s.node.x = s.maxX
-            }
-            for (const spoke of this.wheelSpokes) {
-                spoke.rotation -= 420 * sf * dt
+        // Защитные верхняя и нижняя полосы всегда под камерой
+        if (this.topBar) this.topBar.x = camX
+        if (this.bottomBar) this.bottomBar.x = camX
+
+        // Бесшовный параллакс вокруг текущей позиции камеры вдоль всего состава
+        const activeLayers = this.moodLayers[this.activeMood]
+        if (activeLayers) {
+            for (const layer of activeLayers) {
+                if (layer.speed === 0) {
+                    layer.nodes[0].x = camX - BG_TILE_W
+                    layer.nodes[1].x = camX
+                    layer.nodes[2].x = camX + BG_TILE_W
+                } else {
+                    if (sf > 0.001) layer.offset -= layer.speed * sf * dt
+                    const phase = ((layer.offset % BG_TILE_W) + BG_TILE_W) % BG_TILE_W
+                    const centerTile = Math.round((camX - phase) / BG_TILE_W) * BG_TILE_W + phase
+                    layer.nodes[0].x = centerTile - BG_TILE_W
+                    layer.nodes[1].x = centerTile
+                    layer.nodes[2].x = centerTile + BG_TILE_W
+                }
             }
         }
 
+        // Скорость вращения пиксель-арт колёс зависит от хода поезда
+        for (const w of this.wheelAnims) {
+            w.anim.speed = sf
+        }
+
+        // Ритм «clack-clack» — лёгкое покачивание состава на стыках рельсов
         if (this.carContainer) {
             if (sf > 0.05) {
                 const phase = (this.elapsed * sf) % TRAIN.clackPeriod
-                const hit = (phase < 0.08 || (phase > 0.22 && phase < 0.30)) ? TRAIN.clackAmp * sf : 0
+                const hit = phase < 0.08 || (phase > 0.22 && phase < 0.30) ? TRAIN.clackAmp * sf : 0
                 this.carContainer.y = hit
             } else {
                 this.carContainer.y = 0
@@ -303,27 +374,12 @@ export class TrainWorld extends System<'trainWorld', Scene2D> {
 
         for (const p of this.steamPuffs) {
             const cycle = (this.elapsed * 0.9 + p.phase) % 1
-            p.sprite.y = p.baseY + cycle * 24
+            p.sprite.y = p.baseY + cycle * 26
             p.sprite.visible = cycle < 0.85
         }
 
         if (this.beacon && this.beacon.visible) {
             this.beacon.y += Math.sin(this.elapsed * 6) * 0.04
         }
-    }
-
-    private clear(): void {
-        if (this.worldRoot) {
-            this.scene.remove(this.worldRoot)
-            this.worldRoot.destroy()
-        }
-        this.worldRoot = null
-        this.carContainer = null
-        this.scrollers = []
-        this.wheelSpokes = []
-        this.blinkSprites = []
-        this.steamPuffs = []
-        this.conductorSprite = null
-        this.beacon = null
     }
 }
